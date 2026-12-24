@@ -1,18 +1,18 @@
 """Calibration ranges: where the observed control-sample summaries fall within each
 Study 1 condition's spread across seeds.
 
-The manuscript (Calibration Against the Study 1 Conditions) and Supplement S1 treat
-each simulated condition as a distribution across its 30 seeds rather than as a
-single value. They then count how many of six observed quantities fall inside that
-distribution's 2.5th to 97.5th percentile range. This script makes those counts
-reproducible from the archived files.
+The Results (Calibration, Support Fraction, and Sample Size) and Supplements S1 and
+S9 treat each simulated condition as a distribution across its 30 seeds, and count
+how many of six observed quantities fall inside its 2.5th-97.5th percentile range.
+This script reproduces those counts.
 
 The six quantities are two summaries for each of the sample covariance, Ledoit-Wolf
-and default MCD, with all distances taken about the HC mean:
-- the median-distance ratio: the control sample's median squared Mahalanobis
-  distance divided by the chi-square median on 11 df;
-- the percentage of controls beyond the chi-square .95 quantile.
-Table 4 reports both.
+and default MCD (minimum covariance determinant), with all distances taken about
+the mean of the healthy controls (HC):
+- Median-distance ratio: the control sample's median squared Mahalanobis
+  distance divided by the chi-square median on 11 df.
+- Percentage of controls beyond the chi-square .95 quantile.
+Table S6 reports both.
 
 Observed values are the HC-mean rows of TableS_chi2_calibration.csv, written by 03.
 Simulated values come from Study1_runs.csv, written by 05, at the reference size of
@@ -36,7 +36,8 @@ fits), the MCD ranges can move on another machine (see README). Counts for those
 conditions are the least stable.
 
 Reads   outputs/TableS_chi2_calibration.csv, outputs/Study1_runs.csv
-Writes  TableS_calibration_ranges.csv (one row per condition x estimator x quantity)
+Writes  outputs/TableS_calibration_ranges.csv (one row per condition x estimator x
+        quantity)
 
 Usage   python code/05c_calibration_ranges.py [--base PATH] [--n 62]
         Run after 03 and 05.
@@ -65,7 +66,7 @@ ESTIMATORS = {"sample": "sample", "ledoit_wolf": "ledoit_wolf", "mcd_default": "
 # statistic in TableS_chi2_calibration.csv -> column suffix in Study1_runs.csv
 STATS = {"median_ratio": "ref_med_ratio", "pct_hc_above_q95": "ref_pct_above_q95"}
 
-# Counts stated in the manuscript and Supplement S1, printed alongside for comparison.
+# Counts reported in the Results and Supplements S1 and S9, printed for comparison.
 REPORTED = {"gaussian": 0, "floor10": 0, "floor25": 1, "floor50": 6,
             "floor_matched": 6, "floor_matched_corr": 2}
 

@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
-"""Scan a folder for files that should not be published.
+"""Flag CSV files that may be participant-level and must not be published.
 
-A second pair of eyes on the manifest. It looks for the three things that make a
-file participant-level rather than aggregate:
-an identifier column, a demographic column, or a row count matching one of the
-sample sizes. None is conclusive on its own, so every hit is something to look
-at rather than proof of a problem, and a clean run is not a guarantee either.
-Read what it flags; do not just count the flags.
+Flags a file if it has an identifier column, a demographic column, or a row
+count equal to one of the study's sample sizes. A flag means "open and check",
+not proof. A clean run is not a guarantee either. Read what it flags rather than
+counting the flags.
+
+After any run of 03, expect final_analyzed_dataset.csv (one row per
+participant) to be flagged. Delete it before sharing the folder. The
+.gitignore entry only keeps it out of git.
 
 Usage   python code/check_outputs.py [folder] [--quiet]
-        defaults to outputs/
+        folder defaults to outputs/
+        --quiet prints only flagged files
 """
 
 import argparse
@@ -28,8 +31,8 @@ DEMOGRAPHIC_COLUMNS = {"age", "sex", "gender", "race", "ethnicity", "dob"}
 SAMPLE_SIZES = {62: "controls", 263: "patients", 256: "patients with outcome data",
                 318: "participants with outcome data", 325: "full sample"}
 
-# Files known to be participant-shaped and safe: the synthetic data is generated
-# from published aggregates and contains no real record.
+# Files known to be participant-shaped and safe. The synthetic data is generated
+# from group-level summaries and contains no real record.
 ALLOWED = {"synthetic_clinical_data.csv"}
 
 

@@ -1,17 +1,20 @@
 """Recover the latent correlation matrix behind the observed control correlations.
 
-Censoring attenuates correlations, so the observed control matrix cannot serve as
-the simulation's latent structure: censoring it a second time would attenuate
-everything twice. At fixed floor proportions censoring is a monotone map from
-latent to observed correlation, so it inverts by a grid search with common random
-numbers, pair by pair. The result is projected to the nearest positive-definite
-matrix, since pairwise inversion does not guarantee a jointly valid one.
+Censoring at the scale floor attenuates correlations, so the observed matrix of the
+healthy controls (HC) cannot serve as the simulation's latent structure: censoring
+it again would attenuate everything twice. At fixed floor proportions, censoring is
+a monotone map from latent to observed correlation. The script inverts it pair by
+pair with a grid search, reusing the same normal draws at every grid point. The
+result is projected to the nearest positive-definite matrix, because pairwise
+inversion does not guarantee a jointly valid one.
 
 Reads   outputs/TableS_feature_correlations_hc.csv (written by 03)
-Writes  outputs/latent_R.csv, outputs/latent_R.npy
+Writes  outputs/latent_R.csv
 
-The matrix is currently pasted into 05_study1_simulation.py as R_MATCHED. If you
-re-run this on different data, update that constant.
+Used by the matched floors and correlations condition (Table 1; Supplement S1).
+The matrix is pasted into 05_study1_simulation.py (R_MATCHED) and
+data/synthetic/make_synthetic_data.py (LATENT_R). Update both if you re-run this
+on other data.
 
 Usage   python code/04_invert_r.py
 """
@@ -20,14 +23,16 @@ from pathlib import Path
 import numpy as np, pandas as pd
 from scipy import stats
 
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# Repository root (parents[1]) when run as a file. Falls back to the working
+# directory when pasted into an interactive session, where __file__ does not exist.
 ROOT = (Path(__file__).resolve().parents[1]
         if "__file__" in globals() else Path.cwd())
 OUTPUTS = ROOT / "outputs"
 # written by 03_phase2_analyses.py
 OBS = pd.read_csv(OUTPUTS / "TableS_feature_correlations_hc.csv", index_col=0)
 FEAT = list(OBS.index)
+# Proportion of HC at the scale minimum (Table 3), in feature order. The five
+# personality domains have no floor.
 PI = dict(zip(FEAT, [0.387, 0.935, 0.290, 0.452, 0.226, 0.306] + [0.0] * 5))
 P = len(FEAT)
 CUT = {f: (stats.norm.ppf(PI[f]) if PI[f] > 0 else -np.inf) for f in FEAT}
@@ -70,6 +75,5 @@ t = pd.DataFrame(rows).reindex(pd.DataFrame(rows).attenuation.abs().sort_values(
 print("\nLargest attenuations (latent minus observed):")
 print(t.head(8).to_string(index=False))
 print(f"\nmean |attenuation| = {t.attenuation.abs().mean():.3f}")
-np.save(OUTPUTS / "latent_R.npy", L)
 pd.DataFrame(L, index=FEAT, columns=FEAT).round(4).to_csv(OUTPUTS / "latent_R.csv")
-print("\nsaved latent_R.npy / latent_R.csv")
+print("\nsaved latent_R.csv")

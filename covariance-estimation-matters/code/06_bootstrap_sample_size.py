@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Does MCD's error shrink with reference sample size in this distribution?
+"""Does the error of the minimum covariance determinant (MCD) fall with sample size?
 
 The sample covariance, Ledoit-Wolf shrinkage and MCD are fitted to synthetic
 reference samples drawn from the real control data by resampling with Gaussian
@@ -10,15 +10,23 @@ across sizes, so any change in the scores comes from the reference-side estimate
 This answers the question for this reference distribution only. General claims
 come from the controlled simulation in 05_study1_simulation.py.
 
-Distances are taken about a common center, the reference-sample mean, with MCD's
-own-center distances kept for the location-versus-scatter decomposition. A jitter
+Distances use a common center, the reference-sample mean. MCD's own-center
+distances are kept for the location-versus-scatter decomposition. A jitter
 sensitivity check repeats the run at jitter in {0, .01, .05, .10}.
 
-Reads   data/imputed_clinical_data.csv
-Writes  Sim2_runs.csv, Table3_simulation_summary.csv, SimS_jitter_runs.csv,
-        TableS_jitter_sensitivity.csv, figures, versions_simulation_v2.json
+Supports Supplement S6 (Table S4, Figure S3). 'Sim2' and 'v2' in the file
+names refer to this resampling analysis.
 
-Usage   python code/06_bootstrap_sample_size.py [--base PATH] [--quick]
+Reads   data/imputed_clinical_data.csv, or the file given by --data
+Writes  outputs/Table3_simulation_summary.csv (Table S4, named by an earlier numbering)
+        Sim2_runs.csv (one row per seed and size)
+        SimS_jitter_runs.csv, TableS_jitter_sensitivity.csv (jitter check)
+        Fig_sim2_estimator_behavior.pdf/.png (Figure S3)
+        FigS_seed_convergence.pdf/.png (seed-count check, cited in Supplement S6)
+        versions_simulation_v2.json
+
+Usage   python code/06_bootstrap_sample_size.py [--base PATH] [--data FILE] [--quick]
+        --quick runs 3 seeds on a small grid, to check the code only
 """
 
 import argparse
@@ -41,8 +49,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# parents[1] when run as a file. In an interactive session, where __file__ does
+# not exist, the working directory.
 DEFAULT_BASE = (Path(__file__).resolve().parents[1]
                 if "__file__" in globals() else Path.cwd())
 ap = argparse.ArgumentParser()
@@ -213,7 +221,7 @@ for e in ESTIMATORS:
         col = f'{e}_{m}'
         agg[f'{col}_mean'] = (col, lambda x: x.replace(np.inf, np.nan).mean())
         agg[f'{col}_sd'] = (col, lambda x: x.replace(np.inf, np.nan).std())
-        # Quantiles for the log-axis panels; means and SDs remain the table values.
+        # Quantiles for the log-axis panels. Means and SDs stay the table values.
         agg[f'{col}_q25'] = (col, lambda x: x.replace(np.inf, np.nan).quantile(.25))
         agg[f'{col}_med'] = (col, lambda x: x.replace(np.inf, np.nan).median())
         agg[f'{col}_q75'] = (col, lambda x: x.replace(np.inf, np.nan).quantile(.75))
@@ -275,11 +283,11 @@ plt.rcParams.update({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9,
 
 
 def save(fig, stem):
-    """Write PDF and 600-dpi PNG, reporting any fallback loudly.
+    """Write PDF and 600-dpi PNG, and report any fallback.
 
-    A silent fallback is dangerous here. If the target is locked by a viewer or a
-    sync client, the new figure lands under a timestamped name while a stale file
-    keeps the expected name, and the stale one is what gets read later.
+    If a viewer or sync client locks the target, the new figure is saved under a
+    timestamped name. Any stale file keeps the expected name and would be read
+    later, so the fallback is announced.
     """
     for ext, kw in ((".pdf", {}), (".png", {"dpi": 600})):
         target = OUT / f"{stem}{ext}"
@@ -303,7 +311,7 @@ def band(ax, x, mid, lo, hi, color, label=None, marker="o", ls="-"):
 
 
 def band_sd(ax, x, mean, sd, color, label=None, marker="o", ls="-"):
-    """Mean +/- 1 SD. For linear axes only; on a log axis use band_iqr."""
+    """Mean +/- 1 SD, for linear axes only. On a log axis use band_iqr."""
     mean = np.asarray(mean, float); sd = np.nan_to_num(np.asarray(sd, float))
     band(ax, x, mean, mean - sd, mean + sd, color, label, marker, ls)
 
@@ -312,7 +320,7 @@ def band_iqr(ax, x, col_stem, frame, color, label=None, marker="o", ls="-"):
     """Median with an interquartile band.
 
     Used for the log-scaled panels. Condition numbers and median D^2 are strongly
-    right-skewed across seeds, so mean - SD can reach zero or below, which a log
+    right-skewed across seeds. Mean - SD can then reach zero or below, which a log
     axis cannot render and which draws a misleading clipped wedge.
     """
     band(ax, x, frame[f'{col_stem}_med'], frame[f'{col_stem}_q25'], frame[f'{col_stem}_q75'],

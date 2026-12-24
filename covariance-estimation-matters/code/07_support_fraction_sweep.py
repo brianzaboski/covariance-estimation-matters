@@ -1,40 +1,46 @@
 # -*- coding: utf-8 -*-
-"""Support-fraction sweep for MCD on the healthy-control sample.
+"""Support-fraction sweep for the minimum covariance determinant (MCD).
+
+Supports Supplement S5 (Tables S2 and S3, Figure S2) and its 500-seed stability
+check of the reported MCD fit.
 
 Is MCD's behaviour on a screened reference sample an artefact of scikit-learn's
-default support fraction? MCD is refitted from 0.50 to 0.95 in steps of 0.05 over
-30 seeds, recording raw and reweighted support size, restriction of range,
-conditioning, numerical rank, Frobenius and precision-matrix error against a
-per-seed benchmark, floor composition in the retained and excluded sets, and
-whether any feature is exactly constant within the retained subset.
+default support fraction? MCD is refitted to the healthy controls from 0.50 to
+0.95 in steps of 0.05 over 30 seeds, recording raw and reweighted support size,
+the restriction ratio (mean DOCS of excluded controls / mean DOCS of retained
+controls), conditioning, numerical rank, Frobenius and precision-matrix error
+against a per-seed benchmark, floor composition in the retained and excluded
+sets, and whether any feature is exactly constant within the retained subset.
 
 Three estimators are fitted alongside the grid and are not points on it: MCD at
 its default support fraction, MCD at 1.00, and the plain sample covariance. The
 sample covariance is not the support_fraction -> 1 limit of MCD, because MCD
-still reweights; at 1.00 it excludes 5 of 62 controls at that step. Ledoit-Wolf
+still reweights. At 1.00 the reweighting step excludes 5 of 62 controls. Ledoit-Wolf
 is fitted as a further reference. The same grid runs on synthetic control
 samples of N = 2,000, benchmarked against the real control sample rather than
 against themselves.
 
-Distances are taken about a common center, the reference-sample mean, with
-own-center distances kept separately. They are computed from each estimator's
-own covariance with a pseudo-inverse, so near-singular MCD fits return finite
-values, and singularity is judged from the eigenvalue spectrum against machine
-precision rather than a fixed cutoff.
+Distances use a common center, the reference-sample mean. Own-center distances
+are kept separately. Each estimator's covariance is inverted with a
+pseudo-inverse, so near-singular MCD fits return finite values. Singularity is
+judged from the eigenvalue spectrum against machine precision, not a fixed cutoff.
 
-The seed lookup refits the default MCD across 500 seeds on the real control
-sample, which shows how far the reported fit depends on the seed. At n = 62 and
+The seed lookup refits the default MCD on the real control sample across 500
+seeds to show how far the reported fit depends on the seed. At n = 62 and
 p = 11 the default support size is int(0.60 * 62) = 37, so the default and the
 0.60 setting give identical fits.
 
-Reads   data/imputed_clinical_data.csv
-Writes  TableS_support_fraction_sweep_byseed.csv,
-        TableS_support_fraction_sweep_summary.csv,
-        TableS_support_fraction_seed_lookup.csv,
-        FigS_support_fraction_sweep.pdf/.png,
+Reads   data/imputed_clinical_data.csv, or the file given by --data
+Writes  to outputs/, or the folder given by --out:
+        TableS_support_fraction_sweep_byseed.csv,
+        TableS_support_fraction_sweep_summary.csv (Tables S2 and S3),
+        TableS_support_fraction_seed_lookup.csv (500-seed check),
+        FigS_support_fraction_sweep.pdf/.png (Figure S2),
         support_fraction_sweep_provenance.json
 
-Usage   python code/07_support_fraction_sweep.py [--n-seeds 5] [--skip-large]
+Usage   python code/07_support_fraction_sweep.py [--data FILE] [--out DIR]
+            [--n-seeds 30] [--skip-large] [--dpi 600]
+        --skip-large drops the synthetic N = 2,000 setting (Table S3)
 """
 
 from __future__ import annotations
@@ -57,15 +63,15 @@ from scipy.linalg import pinvh
 from sklearn.covariance import EmpiricalCovariance, LedoitWolf, MinCovDet
 from sklearn.preprocessing import StandardScaler
 
-matplotlib.use("Agg")  # safe on headless machines; comment out to use plt.show()
+matplotlib.use("Agg")  # Safe on headless machines. Comment out to use plt.show()
 import matplotlib.pyplot as plt  # noqa: E402
 
 # ----------------------------------------------------------------------------
 # Configuration
 # ----------------------------------------------------------------------------
 
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# parents[1] when run as a file. In an interactive session, where __file__ does
+# not exist, the working directory.
 BASE = (Path(__file__).resolve().parents[1]
         if "__file__" in globals() else Path.cwd())
 DEFAULT_IN = BASE / "data" / "imputed_clinical_data.csv"
@@ -74,14 +80,14 @@ DEFAULT_OUT = BASE / "outputs"
 SEED0 = 42                 # seeds are SEED0, SEED0+1, ..., SEED0+N_SEEDS-1
 N_SEEDS = 30               # matches the main simulation
 SUPPORT_FRACTIONS = [0.50, 0.55, 0.60, 0.65, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95]
-BENCH_N = 100_000          # benchmark draw size, matches the main simulation
+BENCH_N = 100_000          # benchmark draw size, as in 06_bootstrap_sample_size.py
 LARGE_N = 2_000            # corroboration at a size no clinical study would reach
 JITTER = 0.05              # Gaussian jitter as a fraction of each variable's SD
 
-# Originally reported default MCD fit on the real HC sample (manuscript, Phase 2)
+# Default MCD fit reported for the real control sample (Study 2)
 TARGET_COND = 172.0
 TARGET_RETAINED = 38
-COND_TOL = 1.0             # |condition number - TARGET_COND| <= COND_TOL counts as a match
+COND_TOL = 1.0             # match if |condition number - TARGET_COND| <= COND_TOL
 LOOKUP_SEEDS = range(0, 500)   # seeds searched for the reported fit (default MCD, real HC)
 
 SCALE_MIN = {"shaps_total_score_snaith": 0, "docs_total": 0}
@@ -116,9 +122,8 @@ C_ACCENT = "#7A1FA2"   # purple, panel A only
 def spectrum(cov: np.ndarray) -> tuple[float, float, float, bool]:
     """Return (lambda_min, lambda_max, condition_number, is_singular).
 
-    Uses the symmetric eigenvalue routine rather than `np.linalg.cond`, so that
-    singularity is judged against machine precision scaled to the matrix rather
-    than against an arbitrary cutoff.
+    Uses the symmetric eigenvalue routine, not `np.linalg.cond`, so singularity is
+    judged against machine precision scaled to the matrix, not an arbitrary cutoff.
     """
     eig = np.linalg.eigvalsh((cov + cov.T) / 2.0)
     lo, hi = float(eig.min()), float(eig.max())
@@ -137,9 +142,9 @@ def precision_and_rank(cov: np.ndarray) -> tuple[np.ndarray, int]:
 def mahalanobis_sq(X: np.ndarray, loc: np.ndarray, prec: np.ndarray) -> np.ndarray:
     """Squared Mahalanobis distance about `loc` with precision matrix `prec`.
 
-    When the covariance is singular, the pseudo-inverse silently drops the
-    degenerate direction, so distances are computed on fewer dimensions. The
-    rank is recorded alongside every fit so this is never hidden.
+    When the covariance is singular, the pseudo-inverse drops the degenerate
+    direction, so distances are computed on fewer dimensions. The rank is
+    recorded with every fit to keep this visible.
     """
     d = X - loc
     return np.einsum("ij,jk,ik->i", d, prec, d)
@@ -154,8 +159,8 @@ def bootstrap_jitter(src: pd.DataFrame, n: int, rng: np.random.Generator,
                      frac: float = JITTER) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Resample `src` with replacement and add Gaussian jitter.
 
-    Same generator as simulation_v2.py. Returns (jittered, un-jittered) so floor
-    composition can be computed on the original values.
+    Same generator as 06_bootstrap_sample_size.py. Returns (jittered,
+    un-jittered) so floor composition can be computed on the original values.
     """
     idx = rng.integers(0, len(src), size=n)
     raw = src.iloc[idx].reset_index(drop=True)
@@ -205,8 +210,9 @@ def summarize_fit(
         row_floor[f"pct_min_{tag}_retained"] = 100 * at_min[support_mask].mean()
         row_floor[f"pct_min_{tag}_excluded"] = 100 * at_min[~support_mask].mean() if n_excl else np.nan
 
-    # Degenerate-column diagnostic (see v1 notes). Computed on the scaled
-    # reference values within the selected support; untrimmed fits act as a control.
+    # Constant-feature check: does any feature take a single value within the
+    # selected support? Computed on the scaled reference values. Untrimmed fits
+    # act as a control.
     sub = hc_scaled[support_mask]
     ranges = np.ptp(sub, axis=0)
     zero_var_idx = np.flatnonzero(ranges == 0)
@@ -218,7 +224,7 @@ def summarize_fit(
     hc_d2 = mahalanobis_sq(hc_scaled, center, prec)
     dev_d2 = mahalanobis_sq(dev_scaled, center, prec)
     hc_med, dev_med = float(np.median(hc_d2)), float(np.median(dev_d2))
-    # Own center (what est.mahalanobis() returns); differs only for MCD
+    # Own center (what est.mahalanobis() returns). Differs only for MCD.
     hc_own = float(np.median(mahalanobis_sq(hc_scaled, own_loc, prec)))
     dev_own = float(np.median(mahalanobis_sq(dev_scaled, own_loc, prec)))
 
@@ -281,7 +287,7 @@ def run_setting_seed(
 
     ref_noisy : reference sample as analysed (real HC, or jittered synthetic HC)
     ref_raw   : same rows without jitter (for floor composition)
-    bench_src : ALWAYS the real HC sample; the benchmark is drawn from it
+    bench_src : ALWAYS the real HC sample. The benchmark is drawn from it
                 independently of the reference sample.
     """
     hc_scaled = scaler.transform(ref_noisy[MCD_FEATURES])
@@ -355,7 +361,7 @@ def run_setting_seed(
 # ----------------------------------------------------------------------------
 
 def summarize_across_seeds(df: pd.DataFrame) -> pd.DataFrame:
-    """Collapse the per-seed table to the across-seed summary you would publish."""
+    """Collapse the per-seed table to the across-seed summary."""
     num_cols = [
         "support_retained", "raw_support_size", "n_excluded",
         "excl_docs", "incl_docs", "restrict_ratio",
@@ -370,8 +376,8 @@ def summarize_across_seeds(df: pd.DataFrame) -> pd.DataFrame:
     d = df.copy()
     if "fit_failed" in d.columns:
         d = d[d["fit_failed"] != True]  # noqa: E712
-    # Condition number is infinite when singular; summarise finite fits only,
-    # and report singularity separately as a rate.
+    # Condition number is infinite when singular. Summarise finite fits only and
+    # report singularity separately as a rate.
     d_fin = d.copy()
     d_fin.loc[~np.isfinite(d_fin["condition_number"]), "condition_number"] = np.nan
 
@@ -402,10 +408,10 @@ def summarize_across_seeds(df: pd.DataFrame) -> pd.DataFrame:
 def save_figure(fig, path: Path, **kwargs) -> Path | None:
     """Write `fig` to `path`, tolerating locked files and sync-layer interference.
 
-    Writes to a temporary file in the same directory and then atomically replaces
-    the target. On Windows an open viewer or a OneDrive-backed folder can make a
-    direct overwrite fail with EACCES or EINVAL; in that case the figure is saved
-    under a timestamped name instead so the run is never lost.
+    Writes a temporary file in the same directory, then atomically replaces the
+    target. On Windows, an open viewer or a OneDrive-backed folder can make a
+    direct overwrite fail with EACCES or EINVAL. The figure is then saved under a
+    timestamped name so the run is not lost.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(suffix=path.suffix, dir=str(path.parent))
@@ -438,13 +444,13 @@ def make_figure(real_summary: pd.DataFrame, real_by_seed: pd.DataFrame, out_stem
                 dpi: int = 600) -> list[Path]:
     """Four-panel figure for the real-HC sweep.
 
-    Panel D deliberately does NOT plot a connected line through conditional
-    means. The number of seeds yielding an invertible matrix varies from 0 to 30
-    across the support-fraction grid, so a mean over survivors is computed on a
-    different denominator at every x value. It is drawn instead as a failure
-    count (top) plus the per-seed condition numbers of the fits that succeeded
-    (bottom), which keeps the shrinking denominator visible and stops singular
-    fits from being assigned an invented magnitude on a quantitative axis.
+    Panel D does NOT plot a connected line through conditional means. The number
+    of seeds yielding an invertible matrix varies from 0 to 30 across the
+    support-fraction grid, so a mean over survivors has a different denominator at
+    every x value. Panel D instead shows a failure count (top) and the per-seed
+    condition numbers of successful fits (bottom). This keeps the shrinking
+    denominator visible and gives singular fits no invented magnitude on a
+    quantitative axis.
     """
     plt.rcParams.update({
         "font.size": 9,
@@ -520,10 +526,10 @@ def make_figure(real_summary: pd.DataFrame, real_by_seed: pd.DataFrame, out_stem
     axB.legend(fontsize=7.5, loc="lower right")
 
     # --- C: estimation error against the benchmark ---------------------------
-    # The sample covariance is deliberately omitted here: in the real-HC setting
-    # the benchmark is generated by resampling these same controls, so the plain
-    # sample covariance reproduces it near-definitionally. The informative
-    # untrimmed comparison is the independent synthetic setting (Table S2).
+    # The sample covariance is omitted here. In the real-HC setting the benchmark
+    # is resampled from these same controls, so the sample covariance reproduces
+    # it almost by definition. The informative untrimmed comparison is the
+    # independent synthetic setting (Table S3).
     band(axC, x, mcd["frobenius_error_mean"], mcd["frobenius_error_std"],
          C_MCD, label="MCD")
     axC.axhline(float(lw["frobenius_error_mean"]), color=C_LW, ls="--", lw=1.5,
@@ -562,8 +568,8 @@ def make_figure(real_summary: pd.DataFrame, real_by_seed: pd.DataFrame, out_stem
                  label=f"Ledoit-Wolf ({lw_cond:.1f})", zorder=2)
     axDb.axhline(full_cond, color=C_FULL, ls="-.", lw=1.5,
                  label=f"sample covariance ({full_cond:.1f})", zorder=2)
-    # benchmark and the untrimmed sample sit close together by construction;
-    # draw the benchmark last so it stays visible where they nearly coincide.
+    # The benchmark and sample-covariance lines nearly coincide by construction.
+    # The benchmark's higher zorder keeps it visible on top.
     if len(fin):
         jx = fin["support_fraction"].to_numpy(float) + rng.uniform(-0.011, 0.011, len(fin))
         axDb.scatter(jx, fin["condition_number"], s=11, color=C_MCD, alpha=0.55,
@@ -675,9 +681,7 @@ def main() -> None:
         print(f"\n=== Synthetic HC (N={LARGE_N}) corroboration ===")
         print(summary[summary["setting"] != real_label][show].to_string(index=False))
 
-    # --- seed lookup: which seed reproduces the reported default fit? ---------
-    # Default MCD on the real HC sample is fast, so search a wide seed range
-    # (covers common choices such as 0, 1, 42, 123) rather than only the sweep seeds.
+    # --- seed lookup (Supplement S5): refit the default MCD at seeds 0-499 -----
     hc_scaled_real = scaler.transform(hc)
     look_rows = []
     for sd_ in LOOKUP_SEEDS:
@@ -704,16 +708,15 @@ def main() -> None:
     hits = look.loc[look["matches_reported_fit"], "seed"].tolist()
     if hits:
         print(f"Matching seed(s): {hits[:20]}{' ...' if len(hits) > 20 else ''}")
-        print(f"Set MCD_SEED in 03_phase2_analyses.py to {42 if 42 in hits else hits[0]}.")
+        print(f"03_phase2_analyses.py uses seed 42{'' if 42 in hits else ', which is not among them'}.")
         print(look[look["matches_reported_fit"]].head(5).to_string(index=False))
-        print("Compare the own-center medians with the reported 16.58 / 1,752.30. If they differ,")
-        print("the original script used a different centering or preprocessing, not a different seed.")
+        print("Expected own-center medians: HC 16.58 (TableS_estimator_comparison_realdata.csv),")
+        print("OCD 1,752.30 (main text).")
     else:
         closest = look.assign(gap=(look["condition_number"] - TARGET_COND).abs()).nsmallest(5, "gap")
         print("No seed reproduces the reported fit. Closest fits:")
         print(closest.drop(columns="gap").to_string(index=False))
-        print("The original fit was probably unseeded or used different preprocessing;")
-        print("report the across-seed distribution of the default fit instead.")
+        print("Check the scikit-learn version (1.8.0) and the input file.")
     dflt = by_seed[(by_seed["setting"] == real_label) & (by_seed["estimator"] == "MCD (default)")]
     # Sanity check: at n = 62, p = 11 the default equals support_fraction = 0.60
     g60 = by_seed[(by_seed["setting"] == real_label) & (by_seed["estimator"] == "MCD")

@@ -2,40 +2,47 @@
 """Study 1: controlled simulation of reference covariance estimation.
 
 Eleven conditions x four reference sample sizes x 30 seeds = 1,320 fits per
-estimator, comparing the sample covariance, Ledoit-Wolf shrinkage and MCD at
-scikit-learn defaults against a covariance the design fixes rather than
-estimates.
+estimator. Compares the sample covariance, Ledoit-Wolf shrinkage and the minimum
+covariance determinant (MCD), at scikit-learn defaults, against a benchmark
+covariance computed from 1,000,000 draws of each condition's clean distribution.
 
 Conditions apply a marginal transform to the six symptom features and, in three
 cases, add contamination: gaussian, skew, floor10/25/50/75, gaussian_contam05,
 gaussian_contam10, floor50_contam05, and two matched conditions built from the
-Study 2 control sample. Reference sizes are 62, 200, 1000 and 5000; the deviant
-group is held constant within a seed. All distances are taken about the
-reference-sample mean.
+Study 2 control sample. Reference sizes are 62, 200, 1000 and 5000. The deviant
+group is held constant within a seed. Estimator and oracle distances are taken
+about the reference-sample mean. The deviant group's benchmark distances use the
+benchmark mean.
 
-The primary outcome is the across-seed median of the within-seed median relative
-squared-distance error for the deviant group. Covariance and precision-matrix
-errors are secondary, and precision error is summarized by medians because
-near-singular fits produce extreme values.
+Outcomes, as in the Method: covariance total error and bias, precision-matrix
+error, distance error in the deviant group, rank agreement, top-decile overlap,
+and calibration of the reference group's own distances. Precision-matrix error,
+distance error and median ratios are across-seed medians, because near-singular
+fits produce extreme values.
 
-Reading the calibration output: compare each estimator against the ORACLE column
-for its condition, not against 1.00 and 5%. Chi-square is the right reference
-only where the marginals are normal. Under a .50 floor the oracle itself sits at
-0.88 with 11.6% exceedance, so an estimator reporting 0.88 and 11.6% is exactly
-right and one reporting 1.00 and 5% would be wrong.
+Reading the calibration output: the 'oracle' columns are the paper's benchmark,
+the same reference distances formed with the benchmark covariance. Compare each
+estimator with the oracle for its condition, not with 1.00 and 5%. Chi-square is
+the right reference only where the marginals are normal. Under a .50 floor at
+N = 5,000 the oracle itself sits at 0.88 with 11.6% exceedance, so an estimator
+reporting 0.88 and 11.6% is right and one reporting 1.00 and 5% is wrong.
 
 This script reads no participant data. The matched conditions use aggregates
 recorded below: floor prevalences observed in the Study 2 control sample, and a
 latent correlation matrix derived in 04_invert_r.py.
 
-Post hoc additions: docs/study1_amendment_2026-09-17.md and CHANGELOG.md.
+Post hoc additions are described in docs/study1_amendment_2026-09-17.md and
+CHANGELOG.md.
 
-Writes  Study1_runs.csv, Study1_summary.csv, Study1_calibration.csv,
-        Fig_study1, FigS_study1_ranking, FigS_study1_error_by_N,
-        versions_study1.json
+Paper items: Table 1 (CONDITIONS), Figure 1 (05b_figure1.py redraws Fig_study1
+from this script's outputs), Figure S1 (FigS_study1_ranking), Table S1, the
+simulated values in Table S6 (N = 62), and Supplements S1-S3 and S9.
+
+Writes  outputs/Study1_runs.csv, Study1_summary.csv, versions_study1.json,
+        Fig_study1 and FigS_study1_ranking (.pdf, .png)
 
 Usage   python code/05_study1_simulation.py [--base PATH] [--quick]
-        Full run takes about eight minutes; --quick is a code check, not results.
+        Full run takes about eight minutes. --quick is a code check, not results.
 """
 
 import argparse
@@ -57,8 +64,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# Repository root (parents[1]) when run as a file. The working directory when
+# pasted into an interactive session, where __file__ does not exist.
 DEFAULT_BASE = (Path(__file__).resolve().parents[1]
                 if "__file__" in globals() else Path.cwd())
 ap = argparse.ArgumentParser()
@@ -73,13 +80,11 @@ OUT.mkdir(parents=True, exist_ok=True)
 # ------------------------------------------------------------------
 P, P_SYM = 11, 6
 
-# Chi-square reference for in-sample calibration of the reference group. If the
-# reference features were multivariate normal and the covariance were known, the
-# squared distances would follow chi-square on P degrees of freedom, and the
-# nominal exceedance rates would be 5% and 2.5%. The gaussian condition shows how
-# far each estimator sits from that with the covariance ESTIMATED at a given n,
-# which is the baseline any real-data departure has to be read against. The floor
-# conditions show what happens on top of that when the marginals are not normal.
+# Chi-square reference for in-sample calibration of the reference group. With
+# multivariate normal features and a known covariance, squared distances follow
+# chi-square on P degrees of freedom, with nominal exceedance of 5% and 2.5%.
+# Chi-square is correct only where the marginals are normal. The oracle columns
+# (below) give the correct reference for each condition.
 CHI2_Q50, CHI2_Q95, CHI2_Q975 = stats.chi2.ppf([0.50, 0.95, 0.975], P)
 N_VALUES = [62, 200, 1000, 5000]
 N_SEEDS = 30
@@ -96,8 +101,8 @@ if args.quick:
 # Floor prevalence observed in the Study 2 healthy-control sample, in the order
 # the symptom block is generated. Source: TableS_feature_descriptives_by_group.
 # gBDI .387, SHAPS .935, PSC .290, DOCS .452, OCTCDQ incompleteness .226,
-# OCTCDQ harm avoidance .306. The five personality features carry no floor, which
-# the design already reflects by flooring only the first P_SYM columns.
+# OCTCDQ harm avoidance .306. The five personality features have no floor, so only
+# the first P_SYM columns are floored.
 OBSERVED_PI = [0.387, 0.935, 0.290, 0.452, 0.226, 0.306]
 
 CONDITIONS = {                     # name: (marginal, floor_pi, eps)
@@ -111,15 +116,16 @@ CONDITIONS = {                     # name: (marginal, floor_pi, eps)
     'gaussian_contam05': ('gaussian', 0.00, 0.05),
     'gaussian_contam10': ('gaussian', 0.00, 0.10),
     'floor50_contam05':  ('floor',    0.50, 0.05),
-    # Appended last on purpose: COND_ID is positional and seeds every RNG stream,
-    # so inserting earlier would change every previously reported number.
+    # Appended last because COND_ID is positional and seeds every RNG stream.
+    # Inserting a condition earlier would change every reported number.
     'floor_matched':     ('floor', OBSERVED_PI, 0.00),
     'floor_matched_corr': ('floor', OBSERVED_PI, 0.00),   # + R_MATCHED, see CONDITION_R
 }
-# Latent correlation implied by the Study 2 control sample, obtained by inverting
-# its observed correlations through the censoring map at OBSERVED_PI and taking
-# the nearest positive-definite matrix (min eigenvalue of the raw inversion was
-# -0.129). Derivation in invert_r.py. Feature order matches OBSERVED_PI.
+# Latent correlation implied by the Study 2 control sample. Its observed
+# correlations were inverted through the censoring map at OBSERVED_PI, and the
+# nearest positive-definite matrix to the result was taken (min eigenvalue of the
+# raw inversion was -0.129). Derivation in 04_invert_r.py. Feature order matches
+# OBSERVED_PI.
 R_MATCHED = np.array([
     [ 1.0000,  0.3316,  0.6067,  0.5087,  0.3841,  0.4406,  0.4919, -0.2409, -0.2715, -0.2283, -0.1529],
     [ 0.3316,  1.0000,  0.2667, -0.0470, -0.2068,  0.0225,  0.2951, -0.7049, -0.3570, -0.7330, -0.3843],
@@ -134,7 +140,7 @@ R_MATCHED = np.array([
     [-0.1529, -0.3843, -0.1905, -0.0489, -0.2577, -0.2072, -0.4641,  0.5136,  0.2631,  0.5257,  1.0000],
 ])
 
-# Per-condition latent correlation. Anything absent uses the design default R.
+# Per-condition latent correlation. Conditions not listed use the design default R.
 CONDITION_R = {'floor_matched_corr': R_MATCHED}
 
 ESTIMATORS = ['sample', 'ledoit_wolf', 'mcd']
@@ -160,17 +166,15 @@ L = np.linalg.cholesky(R)
 
 
 def chol_for(cond_name):
-    """Cholesky factor of the condition's latent correlation, default design R."""
+    """Cholesky factor of the condition's latent correlation (default: design R)."""
     Rc = CONDITION_R.get(cond_name)
     return L if Rc is None else np.linalg.cholesky(Rc)
 
 
 def latent(n, rng, shift=0.0, eps=0.0, chol=None):
-    """Latent draw, plus the mask of rows that were contaminated.
+    """Latent draw and a mask of contaminated rows.
 
-    The mask is returned so the reference-group exceedance can be computed with
-    contaminated observations excluded. The RNG is consumed in exactly the order
-    it was before, so every previously reported number is unaffected.
+    The mask lets reference-group exceedance exclude the contaminated rows.
     """
     Z = rng.standard_normal((n, P)) @ (L if chol is None else chol).T
     bad = np.zeros(n, bool)
@@ -183,21 +187,19 @@ def latent(n, rng, shift=0.0, eps=0.0, chol=None):
 
 
 def pi_vector(pi):
-    """A per-feature floor proportion, whether pi was given as a scalar or a list."""
+    """Per-feature floor proportions, from pi given as a scalar or a list."""
     return np.full(P_SYM, float(pi)) if np.isscalar(pi) else np.asarray(pi, float)
 
 
 def pi_key(pi):
-    """Hashable cache key. Scalars keep their original form so cached targets
-    and seeds are identical to earlier runs."""
+    """Hashable cache key. Scalars stay scalars so seeds match the reported run."""
     return float(pi) if np.isscalar(pi) else tuple(float(v) for v in pi)
 
 
 def pi_seed(pi):
     """Deterministic integer for the target-sample RNG.
 
-    Scalars use the original expression so every previously reported condition
-    reproduces exactly. Vectors take a disjoint range."""
+    Scalars keep the seed rule of the reported run. Vectors use a separate range."""
     if np.isscalar(pi):
         return int(round(float(pi) * 100))
     return 10_000 + int(round(float(np.sum(pi)) * 1000))
@@ -209,7 +211,7 @@ def transform(Z, marginal, pi):
     if marginal == 'skew':
         X[:, :P_SYM] = np.exp(SKEW_SIGMA * Z[:, :P_SYM])
     elif marginal == 'floor':
-        # Broadcasts over columns, so a per-feature vector needs no other change.
+        # Broadcasts over columns, so a per-feature vector works unchanged.
         c = stats.norm.ppf(pi_vector(pi))
         floor_flag = Z[:, :P_SYM] <= c
         X[:, :P_SYM] = np.maximum(Z[:, :P_SYM], c)
@@ -221,8 +223,8 @@ _targets = {}
 
 
 def target(marginal, pi, cond_name=None):
-    # The structure is part of the population, so a condition with its own
-    # correlation matrix needs its own target and its own RNG stream.
+    # The correlation structure is part of the population. A condition with its
+    # own correlation matrix needs its own target and RNG stream.
     custom = cond_name in CONDITION_R
     key = (marginal, pi_key(pi), cond_name if custom else None)
     if key not in _targets:
@@ -275,12 +277,11 @@ def run_cell(cond_name, seed):
         X = (Xr - T['mu']) / T['sd']
         center = X.mean(0)
         clean = ~contam
-        # The oracle. Reference distances formed with the BENCHMARK covariance,
-        # centred the same way the estimators are, so the only difference from an
-        # estimator row is the covariance itself. Whatever this produces is the
-        # correct reference behaviour for the condition; chi-square is correct
-        # only where the marginals are normal, which is the gaussian and
-        # contamination conditions and none of the others.
+        # The oracle: reference distances formed with the BENCHMARK covariance and
+        # centred like the estimators, so only the covariance differs from an
+        # estimator row. Its output is the correct reference behaviour for the
+        # condition. Chi-square is correct only where the marginals are normal,
+        # which is gaussian, gaussian_contam05 and gaussian_contam10.
         d_oracle = d2(X, center, T['prec'])
         row = dict(condition=cond_name, marginal=marginal, floor_pi=pi, eps=eps, seed=seed, n=n,
                    pct_contam=100 * contam.mean(),
@@ -299,8 +300,8 @@ def run_cell(cond_name, seed):
             dd = d2(dev, center, Pm)
             top = dd >= np.quantile(dd, TOP_Q)
             # In-sample calibration of the REFERENCE group, the Study 1 analogue of
-            # the healthy-control distances in Study 2. Added post hoc; see
-            # docs/study1_amendment_2026-09-17.md.
+            # the healthy-control distances in Study 2. Added post hoc (see
+            # docs/study1_amendment_2026-09-17.md).
             d_ref = d2(X, center, Pm)
             row.update({
                 f'{e}_failed': False,
@@ -315,10 +316,10 @@ def run_cell(cond_name, seed):
                 f'{e}_ref_med_ratio': np.median(d_ref) / CHI2_Q50,
                 f'{e}_ref_pct_above_q95': 100 * np.mean(d_ref > CHI2_Q95),
                 f'{e}_ref_pct_above_q975': 100 * np.mean(d_ref > CHI2_Q975),
-                # Exceedance over the uncontaminated part of the reference group.
+                # Exceedance in the uncontaminated part of the reference group.
                 # The full-sample figure charges every estimator for the
-                # contamination it was handed, which flatters none of them
-                # equally: a robust fit leaves those rows far out by design.
+                # contamination it was given, but not equally. A robust fit
+                # leaves those rows far out by design.
                 f'{e}_ref_pct_above_q95_clean': 100 * np.mean(d_ref[clean] > CHI2_Q95),
             })
             row[f'_{e}_cov'] = C
@@ -331,8 +332,11 @@ def run_cell(cond_name, seed):
                     'mcd_own_center_dev_med': np.median(est.mahalanobis(dev)),
                     'mcd_pct_floor_retained': 100 * any_floor[sup].mean(),
                     'mcd_pct_floor_excluded': 100 * any_floor[~sup].mean() if (~sup).any() else np.nan,
-                    'mcd_constant_feature_raw': bool((Xr[raw][:, :P_SYM].std(0) == 0).any()),
-                    'mcd_constant_feature_reweighted': bool((Xr[sup][:, :P_SYM].std(0) == 0).any()),
+                    # A feature is constant when its range (max - min) in the subset
+                    # is zero. The range is used because the standard deviation of
+                    # identical values can round to a tiny positive number.
+                    'mcd_constant_feature_raw': bool((np.ptp(Xr[raw][:, :P_SYM], axis=0) == 0).any()),
+                    'mcd_constant_feature_reweighted': bool((np.ptp(Xr[sup][:, :P_SYM], axis=0) == 0).any()),
                 })
         rows.append(row)
     return rows
@@ -408,43 +412,38 @@ print(summary[['condition', 'n'] + [f'{e}_d2_relerr_med_median' for e in ESTIMAT
                'mcd_pct_floor_excluded_mean']].round(3).to_string(index=False))
 
 # ------------------------------------------------------------------
-# Reference-group calibration table
+# Reference-group calibration (console view)
 #
-# The Study 1 analogue of the chi-square calibration in Study 2. The gaussian
-# rows give the baseline: what each estimator does when its assumptions hold and
-# the only departure from the chi-square reference comes from estimating the
-# covariance at that n. Any real-data result has to be read against those rows,
-# not against the nominal 5% and 2.5%, or the estimator's own small-sample
-# behavior gets attributed to the data.
+# Study 1 counterpart of the Study 2 chi-square calibration (Table S1, and Table
+# S6 at N = 62). Read each estimator against the oracle row for its condition, not
+# against 5% and 2.5%. Every value shown is also in Study1_summary.csv.
 #
-# Added post hoc, after the Study 2 chi-square table raised the question. See
-# docs/study1_amendment_2026-09-17.md.
+# Added post hoc (see docs/study1_amendment_2026-09-17.md).
 # ------------------------------------------------------------------
-# Report the ratio as a MEDIAN across seeds. A near-singular fit pseudo-inverts to
-# enormous distances, and one such seed drags a mean into the thousands while the
-# typical seed is nowhere near it. The mean is kept in the CSV for completeness.
+# The ratio is reported as a MEDIAN across seeds. A near-singular fit
+# pseudo-inverts to enormous distances, and one such seed drags the mean into the
+# thousands. Study1_summary.csv also keeps the mean.
 cal_cols = ['ref_med_ratio_median', 'ref_med_ratio_mean',
             'ref_pct_above_q95_mean', 'ref_pct_above_q975_mean',
             'ref_pct_above_q95_clean_mean']
-# The oracle leads the table, because it is the standard the three estimators
-# are being held to. Reading down a row, the question is which estimator lands
-# on the oracle's value, not which lands on 1.00.
+# The oracle leads the table because it is the standard for the three
+# estimators. Along a row, ask which estimator matches the oracle, not which
+# matches 1.00.
 CAL_SERIES = ['oracle'] + ESTIMATORS
 cal = summary[['condition', 'n'] + [f'{e}_{m}' for e in CAL_SERIES for m in cal_cols]].copy()
-cal.round(4).to_csv(OUT / "Study1_calibration.csv", index=False)
 show = ['condition', 'n'] + [f'{e}_{m}' for e in CAL_SERIES for m in
                              ('ref_med_ratio_median', 'ref_pct_above_q95_mean')]
 print("\n--- Reference-group calibration ---")
 print("COMPARE EACH ESTIMATOR AGAINST THE ORACLE COLUMN FOR ITS CONDITION,")
 print("NOT AGAINST 1.00 AND 5%.")
-print(f"The oracle forms the same distances with the BENCHMARK mean and covariance,")
-print(f"so it is what an estimator that recovered the target exactly would produce.")
+print(f"The oracle forms the same distances with the BENCHMARK covariance, so it is")
+print(f"what an estimator that recovered the target covariance exactly would produce.")
 print(f"Chi-square({P}) is the right reference only where the marginals are normal,")
 print(f"which is the gaussian and contamination conditions and none of the others:")
 print(f"under a .50 floor the oracle itself sits near 0.88 with roughly 12% exceedance.")
 print(f"(chi2 median = {CHI2_Q50:.3f}; nominal exceedance 5.0% and 2.5%.)")
-print("Ratios are medians across seeds; the CSV also carries the means, which a")
-print("single near-singular fit can inflate by orders of magnitude.")
+print("Ratios are medians across seeds; Study1_summary.csv also carries the means,")
+print("which a single near-singular fit can inflate by orders of magnitude.")
 print(cal[show].round(3).to_string(index=False))
 
 gauss = cal[cal.condition == 'gaussian']
@@ -456,12 +455,10 @@ if len(gauss):
         cells = "  ".join(f"{e}: {r[f'{e}_ref_med_ratio_median']:.2f} | "
                           f"{r[f'{e}_ref_pct_above_q95_mean']:.1f}%" for e in CAL_SERIES)
         print(f"  n = {int(r['n']):>5}   {cells}")
-    print("\nIf MCD's departure shrinks toward the oracle as n grows, the small-sample")
-    print("behavior is consistent with the asymptotic consistency correction. If it")
-    print("does not, that explanation is wrong and the paper has to say something else.")
+    print("\nIf MCD's gap to the oracle shrinks as n grows, its small-sample excess is")
+    print("consistent with the asymptotic consistency correction.")
 
-# How far each estimator sits from the oracle, which is the quantity the
-# manuscript should report. Positive means the estimator over-flags.
+# Each estimator's exceedance minus the oracle's. Positive means it flags too many.
 print("\nExceedance MINUS the oracle's exceedance (percentage points).")
 print("Zero is correct behaviour for the condition; positive over-flags.")
 gap = cal[['condition', 'n']].copy()
@@ -484,10 +481,10 @@ plt.rcParams.update({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9,
 
 
 def save(fig, stem):
-    """Write PDF and 600-dpi PNG, reporting any fallback loudly.
+    """Write PDF and 600-dpi PNG.
 
-    A silent fallback would leave a stale figure under the expected name while
-    the new one lands under a timestamp, so the failure is printed.
+    If a write fails, the figure is saved under a timestamped name and the
+    failure is printed, because any file under the expected name is then stale.
     """
     for ext, kw in ((".pdf", {}), (".png", {"dpi": 600})):
         target = OUT / f"{stem}{ext}"
@@ -506,10 +503,10 @@ pis = [CONDITIONS[c][1] * 100 for c in floor_conds]
 n_small, n_large = N_VALUES[0], N_VALUES[-1]
 get = lambda c, n, col: summary.loc[(summary.condition == c) & (summary.n == n), col].iloc[0]
 
-# Line style carries reference sample size, colour and marker carry the estimator,
-# so the same visual code reads the same way in every panel. The sample covariance
-# is drawn widest and first: it and Ledoit-Wolf coincide under several conditions,
-# and at equal width the later curve would hide the earlier one entirely.
+# Line style shows reference sample size. Colour and marker show the estimator,
+# the same way in every panel. The sample covariance is drawn widest and first
+# because it coincides with Ledoit-Wolf under several conditions. At equal width
+# the later curve would hide the earlier one.
 NSTY = ((n_small, '--'), (n_large, '-'))
 ELW = {'sample': 3.0, 'ledoit_wolf': 1.6, 'mcd': 1.6}
 EMS = {'sample': 5.5, 'ledoit_wolf': 4.0, 'mcd': 4.0}
@@ -526,9 +523,9 @@ def by_floor(ax, col, logy=True):
     ax.set_xlabel('Reference observations at floor (%)')
 
 
-# The oracle is the benchmark covariance's own reference distances. It is what
-# each estimator should reproduce, and it is not 1.00 or 5% except where the
-# marginals are normal.
+# The oracle forms the reference distances with the benchmark covariance. Each
+# estimator should reproduce it. It sits at 1.00 and 5% only where the marginals
+# are normal.
 ORACLE_COL, ORACLE_MRK, ORACLE_LAB = "#000000", 'D', 'Benchmark covariance'
 
 
@@ -548,22 +545,22 @@ LEGEND_HANDLES = (
 
 fig, axes = plt.subplots(3, 2, figsize=(9.4, 10.6))
 
-# A. Estimation accuracy. The quantity the estimators are judged on directly.
+# A. Estimation accuracy, the quantity the estimators are judged on directly.
 ax = axes[0, 0]
 by_floor(ax, '{e}_relfrob_mean')
 ax.set_ylabel('Relative covariance error')
 ax.set_title('A.  Covariance estimation error', loc='left')
 
-# B. What that costs the scores. The precision matrix, not the covariance, is
-# what the distance calculation uses, so this panel is not a rescaling of A.
+# B. The cost to the scores. Distances use the precision matrix, not the
+# covariance, so this panel is not a rescaling of A.
 ax = axes[0, 1]
 by_floor(ax, '{e}_d2_relerr_med_median')
 ax.set_ylabel('Median relative error in $D^2$')
 ax.set_title('B.  Deviation-score error', loc='left')
 
-# C and D. Calibration of the reference sample's own distances. Read against the
-# gaussian condition at the same N rather than against the nominal values, since
-# the chi-square reference is asymptotic and the covariance here is estimated.
+# C and D. Calibration of the reference sample's own distances. Read each
+# estimator against the black benchmark curve at the same N, not against the
+# dotted 1.0 and 5% lines.
 ax = axes[1, 0]
 by_floor(ax, '{e}_ref_med_ratio_median')
 oracle_curve(ax, 'oracle_ref_med_ratio_median')
@@ -578,14 +575,8 @@ ax.axhline(5.0, color='0.75', lw=0.8, ls=':', zorder=0)
 ax.set_ylim(-3, 103)
 ax.set_ylabel('Reference group beyond the .95 cutoff (%)')
 ax.set_title('D.  Calibration against the benchmark, tail', loc='left')
-# Both reference lines are identified in the caption rather than on the axes.
-# Every in-panel position for the label either sat on a curve or ran off the
-# bottom of the axis, and the lines are not ambiguous once the caption names them.
 
-# E. Rank deficiency. MCD only, because no fit from either alternative was
-# singular under any condition examined. Distinct dash patterns as well as alpha:
-# the curves coincide at low floor prevalence, and alpha alone left the smallest
-# sample size almost invisible.
+# E. Rank deficiency, MCD only (neither alternative was ever singular).
 ax = axes[2, 0]
 DASHES = [(1, 1), (4, 1.6), (6, 1.6, 1.4, 1.6), (None, None)]
 for i, n in enumerate(N_VALUES):
@@ -616,15 +607,13 @@ ax.set_xticks(xs); ax.set_xticklabels(bar_labs, fontsize=6.8)
 ax.set_ylabel('Median relative error in $D^2$')
 ax.set_title(f'F.  Asymmetry and contamination (N = {n_mid:,})', loc='left')
 
-# One legend for the whole figure, so no panel has to give up plotting area to it.
+# One legend for the whole figure, so no panel gives up plotting area.
 fig.legend(handles=LEGEND_HANDLES, loc='upper center', bbox_to_anchor=(0.5, 1.0),
            ncol=3, fontsize=8, columnspacing=1.6, handlelength=2.2)
 fig.tight_layout(h_pad=2.4, w_pad=2.6, rect=(0, 0, 1, 0.955))
 save(fig, "Fig_study1")
 
-# Supplementary: consequences for ranking. Kept separate from the principal
-# figure because the manuscript reports the accuracy and calibration results and
-# refers to ranking agreement only in passing.
+# Figure S1 (Supplement S2): consequences for ranking.
 fig, axes = plt.subplots(1, 2, figsize=(9.4, 4.1))
 ax = axes[0]
 by_floor(ax, '{e}_spearman_mean', logy=False)
@@ -640,33 +629,4 @@ fig.legend(handles=LEGEND_HANDLES, loc='upper center', bbox_to_anchor=(0.5, 1.0)
            ncol=5, fontsize=8, columnspacing=1.6, handlelength=2.2)
 fig.tight_layout(w_pad=2.6, rect=(0, 0, 1, 0.925))
 save(fig, "FigS_study1_ranking")
-
-
-# Supplementary: error by N, faceted by condition
-# Grid sized from the condition count, so adding a condition cannot silently
-# push one off the figure.
-_ncol = 3
-_nrow = int(np.ceil(len(CONDITIONS) / _ncol))
-fig, axes = plt.subplots(_nrow, _ncol, figsize=(10, 2.8 * _nrow), sharex=True)
-# Shared log axes otherwise pad out to N = 1, leaving most of every facet empty.
-x_lo, x_hi = min(N_VALUES) / 1.6, max(N_VALUES) * 1.6
-for ax in axes.ravel()[len(CONDITIONS):]:
-    ax.set_visible(False)
-for ax, c in zip(axes.ravel(), CONDITIONS):
-    g = summary[summary.condition == c]
-    for e in ESTIMATORS:
-        ax.errorbar(g['n'], g[f'{e}_relfrob_mean'], yerr=g[f'{e}_relfrob_sd'], marker=MRK[e],
-                    ms=3.5, lw=1.3, capsize=2, color=COL[e], label=LAB[e])
-    ax.set_xscale('log'); ax.set_yscale('log'); ax.set_title(c, loc='left', fontsize=9)
-    ax.set_xlim(x_lo, x_hi)
-    ax.set_xticks(N_VALUES)
-    ax.set_xticklabels([f'{n:,}' for n in N_VALUES], fontsize=7)
-    ax.minorticks_off()
-for ax in axes.ravel()[max(0, len(CONDITIONS) - _ncol):len(CONDITIONS)]:
-    ax.set_xlabel('Reference sample size, N')
-for ax in axes[:, 0]:
-    ax.set_ylabel('Relative covariance error')
-axes[0, 0].legend(fontsize=7)
-fig.tight_layout()
-save(fig, "FigS_study1_error_by_N")
 print("Done.")

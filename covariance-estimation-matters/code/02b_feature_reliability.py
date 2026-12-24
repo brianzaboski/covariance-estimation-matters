@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
-"""Internal consistency of the eleven model features.
+"""In-sample reliability of the eleven model features (Table 3, alpha column).
 
-Table 1 covers four of the eleven. Four more are scored from item subsets it
-does not break out and five are BFAS domains it does not cover, so seven have no
-in-sample reliability estimate. This supplies them, with Feldt intervals and the
-mean inter-item correlation alongside alpha, since alpha rises with item count
-and a 20-item domain is not comparable to a 10-item subscale on alpha alone.
+For each feature: Cronbach's alpha with a 95% Feldt interval, and the mean
+inter-item correlation. Alpha rises with item count, so a 20-item BFAS domain is
+not comparable with a 10-item subscale on alpha alone. For gBDI, SHAPS, PSC and
+DOCS, the output is also the only archived source of Table 3's N, Mdn (IQR) and
+% missing.
 
-Scoring follows 01_clean_and_score.py so that reliability is estimated on the
-variables the model uses: SHAPS dichotomized at the same cut, OCTCDQ on its raw
-1-5 metric split odd and even, BFAS reverse-keyed and averaged the same way. The
-reverse key and aspect map are checked against the data by
-02_descriptives_octcdq_bfas.py. The four features Table 1 already reports are
-recomputed here as a check that this script and the descriptives script have not
-drifted apart; they should return .93, .79, .88 and .94.
+Scoring follows 01_clean_and_score.py, so reliability is estimated on the
+variables the model uses: SHAPS dichotomized at the same cut, OCTCDQ on its 1-5
+item scale split into odd and even items, BFAS reverse-keyed and averaged the
+same way. 02_descriptives_octcdq_bfas.py checks the BFAS key against the data.
+The output's gBDI, SHAPS, PSC and DOCS alphas round to Table 3's .93, .79, .88
+and .94. "Table 1" in the output's Note column is an older numbering for the
+paper's Table 3.
 
-Reads   data/final_df.csv (item level, pre-imputation)
-Writes  TableS_feature_reliability.csv
-        TableS_feature_reliability_bfas_aspects.csv
+Reads   data/final_df.csv (item-level registry export, before imputation, not released)
+Writes  outputs/TableS_feature_reliability.csv
 
-Usage   python code/02b_feature_reliability.py [--source final_df.csv]
+Usage   python code/02b_feature_reliability.py [--base PATH] [--source NAME]
+        NAME is a file in data/ (default final_df.csv)
 """
 
 import argparse
@@ -29,11 +29,11 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# The root is parents[1] when run as a file. In an interactive session, where
+# __file__ does not exist, it is the working directory.
 DEFAULT_BASE = (Path(__file__).resolve().parents[1]
                 if "__file__" in globals() else Path.cwd())
-COMPLETION_THRESHOLD = 0.80          # same proration rule as the descriptives script
+COMPLETION_THRESHOLD = 0.80          # same 80% completion rule as 01_clean_and_score.py
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--base", default=DEFAULT_BASE)
@@ -50,8 +50,8 @@ print(f"{args.source}: {N} rows, {df.shape[1]} columns")
 
 
 # ---------------------------------------------------------------------------
-# Helpers.  `numeric`, `prorated_total` and `cronbach_alpha` are the same as in
-# Descriptive_and_psychometrics_script.py; do not let the two drift apart.
+# Helpers. `numeric`, `prorated_total` and `cronbach_alpha` match
+# 02_descriptives_octcdq_bfas.py and the separate descriptives script (not archived).
 # ---------------------------------------------------------------------------
 def numeric(frame, cols):
     cols = [c for c in cols if c in frame.columns]
@@ -98,7 +98,7 @@ def alpha_ci(alpha, n, k, conf=0.95):
 def mean_inter_item_r(item_frame):
     """Average off-diagonal Pearson correlation among items, on complete rows.
 
-    Reported alongside alpha because alpha rises with the number of items: a
+    Reported alongside alpha because alpha rises with the number of items. A
     20-item BFAS domain and a 10-item OCTCDQ subscale are not comparable on
     alpha alone.
     """
@@ -132,7 +132,7 @@ def reliability_row(label, items_frame, total, n_total=N, note=""):
 
 
 # ---------------------------------------------------------------------------
-# 1. Features already covered by Table 1, recomputed as a check
+# 1. gBDI, SHAPS, PSC and DOCS
 # ---------------------------------------------------------------------------
 rows = []
 
@@ -166,14 +166,13 @@ rows.append(reliability_row('DOCS Total', d_items, prorated_total(df, docs_items
                             note='matches Table 1'))
 
 # ---------------------------------------------------------------------------
-# 2. OCTCDQ subscales.  Table 1 reports the 20-item total only.
-#    Odd items = harm avoidance, even items = incompleteness.
+# 2. OCTCDQ subscales. Odd items are harm avoidance, even items incompleteness.
 # ---------------------------------------------------------------------------
 oct_all = [f'octcdqr{i}' for i in range(1, 21)]
 oct_num, oct_cols = numeric(df, oct_all)
 # Raw 1-5, so each subscale runs 10-50, matching OCTCDQ_RECODE_TO_0_4 = False
 # in 01_clean_and_score.py. Subtracting one per item shifts each median down
-# by ten and puts this table at odds with Table 3; alpha is unaffected.
+# by ten and puts this table at odds with Table 3. Alpha is unaffected.
 oct_num = pd.DataFrame(oct_num.values, columns=oct_cols, index=df.index)
 
 for label, idx in [('OCTCDQ Harm Avoidance', range(1, 21, 2)),
@@ -184,7 +183,7 @@ for label, idx in [('OCTCDQ Harm Avoidance', range(1, 21, 2)),
                                 note='new; Table 1 reports the 20-item total'))
 
 # ---------------------------------------------------------------------------
-# 3. BFAS domains.  Reverse-key first, then score. Each domain is the mean of
+# 3. BFAS domains. Reverse-key first, then score. Each domain is the mean of
 #    two 10-item aspects, so the 20 items are the composite's item set.
 # ---------------------------------------------------------------------------
 bfas_cols = [f'bfas{i}' for i in range(1, 101) if f'bfas{i}' in df.columns]
@@ -230,7 +229,7 @@ def cols_for(aspects):
 
 for label, aspects in domains.items():
     cols = cols_for(aspects)
-    # domain score as the model builds it: mean of the two aspect means
+    # Domain score as the model builds it: the mean of the two aspect means.
     aspect_means = pd.DataFrame(
         {a: bf[[f'bfas{i}' for i in aspect_keys[a] if f'bfas{i}' in bf.columns]].mean(axis=1)
          for a in aspects})
@@ -243,27 +242,12 @@ print("\n--- Internal consistency of the eleven model features ---")
 print(table.drop(columns=['Note']).to_string(index=False))
 print("\nsaved TableS_feature_reliability.csv")
 
-# Aspect-level alphas, for the supplement. A 20-item domain alpha is inflated
-# by length relative to a 10-item subscale; the aspects show what the domains
-# are built from.
-arows = []
-for a, items in aspect_keys.items():
-    cols = [f'bfas{i}' for i in items if f'bfas{i}' in bf.columns]
-    arows.append(reliability_row(f'BFAS {a}', bf[cols], bf[cols].mean(axis=1),
-                                 note='aspect'))
-aspects_tbl = pd.DataFrame(arows)
-aspects_tbl.to_csv(OUTPUTS / "TableS_feature_reliability_bfas_aspects.csv", index=False)
-print("\n--- BFAS aspects ---")
-print(aspects_tbl.drop(columns=['Note']).to_string(index=False))
-print("\nsaved TableS_feature_reliability_bfas_aspects.csv")
-
 # ---------------------------------------------------------------------------
-# Check against Table 1
+# Check against Table 3
 # ---------------------------------------------------------------------------
 print("\n--- Check ---")
-print("The four rows marked 'matches Table 1' should reproduce the Table 1 alpha")
-print("to two decimals: gBDI .93, SHAPS .79, PSC .88, DOCS .94. A mismatch means")
-print("this script and the descriptives script have drifted apart.")
+print("Alpha should match Table 3 to two decimals: gBDI .93, SHAPS .79, PSC .88,")
+print("DOCS .94, OCTCDQ .96 and .96, BFAS .94, .89, .85, .86 and .80.")
 low = table[table['Alpha'] < 0.70]
 if len(low):
     print("\nBelow .70:")

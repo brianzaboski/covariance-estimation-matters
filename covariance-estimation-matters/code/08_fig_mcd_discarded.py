@@ -1,27 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Figure 2: what MCD discarded.
+"""Figure 2: what the minimum covariance determinant (MCD) discarded.
 
-Two panels sharing a feature axis, one row per model feature. Panel A gives each
-group's mean in standard-deviation units of the full control sample, as a
-dumbbell, which is the metric the directional profiling uses and lets eleven
-measures on eight scales be read against one another. Panel B gives the
-percentage of each group at the scale minimum.
+Compares the controls MCD retained in Study 2 with those it excluded. Two panels
+share a feature axis, one row per model feature. Panel A gives each group's mean
+as a dumbbell, in standard-deviation units of the full control sample. This is
+the metric the directional profiling uses, and it lets eleven measures on eight
+scales be read against one another. Panel B gives the percentage of each group
+at the scale minimum.
 
-The pairing carries the argument. The excluded controls are more symptomatic and
-also differ on personality, where panel B shows there is no floor at all, so the
-selection is not an artifact of the floors.
-
-Colours are the Okabe-Ito blue and vermillion used in the other figures, and the
-legend names both groups, so identity is never carried by hue alone.
-
-Caption: the six features above the divider have a measurement floor; the five
+Caption: the six features above the divider have a measurement floor. The five
 BFAS domains below it do not, and no participant in any support set scored at
 their minimum.
 
 Reads   outputs/TableS_mcd_support_composition.csv (written by 03)
-Writes  Fig_mcd_discarded.pdf / .png
+Writes  outputs/Fig_mcd_discarded.pdf / .png (300 dpi)
 
-Usage   python code/08_fig_mcd_discarded.py [--base PATH]
+Usage   python code/08_fig_mcd_discarded.py [--base PATH] [--stem NAME]
+        --stem sets the output file name (default Fig_mcd_discarded)
 """
 
 import argparse
@@ -35,8 +30,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# Repository root (parents[1]) when run as a file. The working directory when
+# pasted into an interactive session, where __file__ does not exist.
 DEFAULT_BASE = (Path(__file__).resolve().parents[1]
                 if "__file__" in globals() else Path.cwd())
 ap = argparse.ArgumentParser()
@@ -61,7 +56,7 @@ LABEL = {
     'bfas_domain_agreeableness': 'BFAS agreeableness',
     'bfas_domain_openness_intellect': 'BFAS openness/intellect',
 }
-# Symptom block first, then personality; within each, largest separation on top.
+# Symptom block first, then personality. Within each, largest separation on top.
 ORDER = ['gbdi_total_score', 'docs_total', 'octcdq_harm_score',
          'octcdq_incompleteness_score', 'psc_total_score',
          'shaps_total_score_snaith',
@@ -135,7 +130,6 @@ axB.set_title('B. How much of each group is on the floor', fontsize=10,
 split = len(y) - 6 - 0.5
 for ax in (axA, axB):
     ax.axhline(split, color='#DDDDDD', lw=1, zorder=0)
-# Which side is which is said in the caption; in-plot labels collided with data.
 
 fig.legend(handles=[Line2D([], [], marker='o', ls='', ms=8, color=C_RET,
                            label=f'Retained by MCD (n = {n_ret})'),

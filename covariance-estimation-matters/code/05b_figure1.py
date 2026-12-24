@@ -4,23 +4,24 @@ Reads outputs/Study1_runs.csv (one row per condition x reference size x seed, as
 written by 05_study1_simulation.py) and outputs/Study1_summary.csv, and draws
 Fig_study1 without re-running the simulation. Panels A-D show the across-seed
 median as the line and the interquartile range (25th-75th percentile across the
-30 seeds) as a shaded band; Panel F shows medians with interquartile whiskers;
-Panel E (percentage of singular MCD fits) is unchanged.
+30 seeds) as a shaded band. Panel F shows medians with interquartile whiskers.
+Panel E (percentage of singular fits of the minimum covariance determinant, MCD)
+is drawn as in 05.
 
-Re-running the simulation is deliberately avoided: rank-deficient MCD fits at the
-.75 floor depend on floating-point details of the machine (see README). The script
-draws whatever outputs/Study1_runs.csv holds; in the archive, that file is the run
+The simulation is not re-run because rank-deficient MCD fits at the .75 floor
+depend on floating-point details of the machine (see README). The script draws
+whatever outputs/Study1_runs.csv holds. In the archive, that file is the run
 reported in the paper.
 
-Panel C's axis is capped at C_TOP so the curves the text discusses stay legible;
-any band that extends past the cap is marked with an arrow giving its upper quartile.
+Panel C's axis is capped at C_TOP so the curves the text discusses stay legible.
+Any band that extends past the cap is marked with an arrow giving its upper quartile.
 
 Writes  Fig_study1.pdf, Fig_study1.png (600 dpi), Fig_study1_data.csv (every
         plotted value: statistic 'median' with q25/q75 for Panels A-D and F,
         'percent_singular' for Panel E)
 
 Usage   python code/05b_figure1.py [--base PATH] [--out PATH]
-        Run after 05_study1_simulation.py; it overwrites 05's version of Fig_study1.
+        Run after 05_study1_simulation.py. It overwrites 05's version of Fig_study1.
 """
 
 import argparse
@@ -81,7 +82,7 @@ def quartiles(cond, n, col):
 
 
 def by_floor(ax, panel, col, logy=True, oracle_col=None):
-    """Median line and IQR band per estimator and reference size, across floor prevalence."""
+    """Median line and IQR band per estimator and N, across floor prevalence."""
     series = [(e, col.format(e=e), COL[e], MRK[e], EMS[e], ELW[e], 2) for e in ESTIMATORS]
     if oracle_col:
         series.append(('benchmark', oracle_col, ORACLE_COL, ORACLE_MRK, 3.6, 1.4, 5))
@@ -111,8 +112,8 @@ fig, axes = plt.subplots(3, 2, figsize=(9.4, 10.6))
 
 ax = axes[0, 0]
 by_floor(ax, 'A', '{e}_relfrob')
-# The log axis spans less than two decades, so label it explicitly; otherwise only
-# one tick (0.1) carries a label and values cannot be read off the panel.
+# The log axis spans less than two decades, so its ticks are labelled explicitly.
+# Otherwise only one tick (0.1) carries a label and values cannot be read off.
 ax.set_ylim(top=1.05)
 ax.yaxis.set_major_locator(matplotlib.ticker.FixedLocator([0.03, 0.1, 0.3, 1.0]))
 ax.yaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter('%g'))
@@ -128,8 +129,8 @@ ax.set_title('B.  Deviation-score error', loc='left')
 ax = axes[1, 0]
 by_floor(ax, 'C', '{e}_ref_med_ratio', oracle_col='oracle_ref_med_ratio')
 ax.axhline(1.0, color='0.75', lw=0.8, ls=':', zorder=0)
-# Cap the axis: one MCD band (.75 floor) runs to ~10^6 and would otherwise flatten the
-# full-sample and benchmark curves into one line. Mark anything clipped.
+# Cap the axis. One MCD band (.75 floor) runs to ~10^6 and would otherwise flatten
+# the full-sample and benchmark curves into one line. Clipped bands are marked.
 ax.set_ylim(top=C_TOP)
 for rec in [r for r in records if r['panel'] == 'C' and r['q75'] > C_TOP]:
     x = pis[floor_conds.index(rec['condition'])]
@@ -147,7 +148,7 @@ ax.set_ylim(-3, 103)
 ax.set_ylabel('Reference group beyond the .95 cutoff (%)')
 ax.set_title('D.  Calibration against the benchmark, tail', loc='left')
 
-# E. Unchanged from 05: percentage of the 30 MCD fits that were singular.
+# E. As in 05: percentage of the 30 MCD fits that were singular.
 ax = axes[2, 0]
 get = lambda c, n, col: summary.loc[(summary.condition == c) & (summary.n == n), col].iloc[0]
 DASHES = [(1, 1), (4, 1.6), (6, 1.6, 1.4, 1.6), (None, None)]

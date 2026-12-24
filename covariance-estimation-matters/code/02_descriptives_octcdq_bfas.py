@@ -1,24 +1,25 @@
 # -*- coding: utf-8 -*-
-"""Table 3 rows for the seven features the main descriptives script does not cover.
+"""Table 3 rows for the two OCTCDQ subscales and the five BFAS domains.
 
-The two OCTCDQ subscales and the five BFAS domains, in the same five columns as
-the rest of Table 3 and computed the same way. Scoring follows
-01_clean_and_score.py so these rows describe the variables the model actually
-uses: the OCTCDQ stays on its raw 1-5 metric (subscale range 10-50), and BFAS
-aspects are plain row means, with the stricter 80% completion rule reported
-beside them for comparison.
+Gives N, Mdn (IQR), range, alpha and % missing for these seven features. Scoring
+follows 01_clean_and_score.py, so the rows describe the variables the model
+uses: OCTCDQ items on their 1-5 scale (subscales 10-50), BFAS aspects as row
+means and domains as the mean of two aspect means. N under the stricter 80%
+completion rule is printed beside them for comparison. The rest of Table 3
+comes from 02b_feature_reliability.py, 03_phase2_analyses.py (% of healthy
+controls at the minimum) and a separate descriptives script (not archived).
+See MANIFEST.md.
 
 Also checks the BFAS key, since a mis-keyed item lowers a domain's alpha and
 shows no other symptom. The aspect map is tested for the two structural errors a
-hand-entered key usually has, and every item's corrected item-total correlation
-within its own aspect is reported; a negative one is what a reversed item looks
-like.
+hand-entered key usually has. The console lists any item that correlates
+negatively with the other nine items of its aspect, as a reversed item would.
 
-Reads   data/final_df.csv (item level, pre-imputation)
-Writes  Table3_additional_rows.csv
-        BFAS_item_diagnostics.csv
+Reads   data/final_df.csv (item-level registry export, before imputation, not released)
+Writes  outputs/Table3_additional_rows.csv
 
-Usage   python code/02_descriptives_octcdq_bfas.py [--source final_df.csv]
+Usage   python code/02_descriptives_octcdq_bfas.py [--base PATH] [--source NAME]
+        NAME is a file in data/ (default final_df.csv)
 """
 
 import argparse
@@ -27,13 +28,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# The root is parents[1] when run as a file. In an interactive session, where
+# __file__ does not exist, it is the working directory.
 DEFAULT_BASE = (Path(__file__).resolve().parents[1]
                 if "__file__" in globals() else Path.cwd())
-COMPLETION_THRESHOLD = 0.80      # same proration rule as the descriptives script
-OCTCDQ_RAW = True                # matches OCTCDQ_RECODE_TO_0_4 = False in the pipeline
-BFAS_COMPLETION_RULE = False     # False matches the pipeline; True applies the 80% rule
+COMPLETION_THRESHOLD = 0.80      # same 80% completion rule as 01_clean_and_score.py
+OCTCDQ_RAW = True                # matches OCTCDQ_RECODE_TO_0_4 = False in 01_clean_and_score.py
+BFAS_COMPLETION_RULE = False     # False matches 01_clean_and_score.py. True applies the 80% rule.
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--base", default=DEFAULT_BASE)
@@ -50,7 +51,7 @@ print(f"{args.source}: {N} rows, {df.shape[1]} columns\n")
 
 
 # ---------------------------------------------------------------------------
-# Helpers, matching the main descriptives script so the two cannot drift apart
+# Helpers (same rules as 01_clean_and_score.py and 02b_feature_reliability.py)
 # ---------------------------------------------------------------------------
 def numeric(frame, cols):
     cols = [c for c in cols if c in frame.columns]
@@ -68,8 +69,7 @@ def prorated_total(frame, cols, threshold=COMPLETION_THRESHOLD):
 
 
 def prorated_mean(frame, cols, threshold=COMPLETION_THRESHOLD):
-    """The same completion rule, returning the item mean rather than the sum, since
-    BFAS domains are means."""
+    """Like prorated_total but returns the item mean, since BFAS domains are means."""
     sub, cols = numeric(frame, cols)
     if not cols:
         return pd.Series(np.nan, index=frame.index)
@@ -119,15 +119,15 @@ def require(cols, what):
 rows = []
 
 # ---------------------------------------------------------------------------
-# 1. OCTCDQ subscales.  Odd items harm avoidance, even items incompleteness,
-#    matching 01_clean_and_score.py.
+# 1. OCTCDQ subscales. Odd items are harm avoidance, even items incompleteness,
+#    as in 01_clean_and_score.py.
 # ---------------------------------------------------------------------------
 oct_all = [f'octcdqr{i}' for i in range(1, 21)]
 require(oct_all, 'OCTCDQ')
 oct_num, oct_cols = numeric(df, oct_all)
 oct_num = pd.DataFrame(oct_num.values, columns=oct_cols, index=df.index)
 if not OCTCDQ_RAW:
-    oct_num = oct_num - 1                       # 1-5 -> 0-4, the model's metric
+    oct_num = oct_num - 1                       # 1-5 -> 0-4, as OCTCDQ_RECODE_TO_0_4 = True
 
 OCT = {'OCTCDQ Harm Avoidance': [f'octcdqr{i}' for i in range(1, 21, 2)],
        'OCTCDQ Incompleteness': [f'octcdqr{i}' for i in range(2, 21, 2)]}
@@ -136,8 +136,8 @@ for label, cols in OCT.items():
                              n_total=N))
 
 # ---------------------------------------------------------------------------
-# 2. BFAS.  Reverse-key, then aspects, then domains as the mean of two aspect
-#    means, which is how the Method describes the domain scores.
+# 2. BFAS. Reverse-key, then score aspects, then domains as the mean of two
+#    aspect means, as the Method describes.
 # ---------------------------------------------------------------------------
 bfas_all = [f'bfas{i}' for i in range(1, 101)]
 require(bfas_all, 'BFAS')
@@ -215,9 +215,9 @@ print(table.to_string(index=False))
 print("\nsaved Table3_additional_rows.csv")
 
 # ---------------------------------------------------------------------------
-# 3. Does the reverse key hold up in the data?
-#    Within an aspect every item should correlate positively with the other nine.
-#    An item keyed the wrong way round shows up negative and nothing else reveals it.
+# 3. Reverse-key check against the data.
+#    Within an aspect, every item should correlate positively with the other nine.
+#    A mis-keyed item correlates negatively, and nothing else reveals it.
 # ---------------------------------------------------------------------------
 diag = []
 for a, items in ASPECTS.items():
@@ -230,7 +230,6 @@ for a, items in ASPECTS.items():
                      'N complete': len(X),
                      'Corrected item-total r': round(float(X[c].corr(rest)), 3)})
 diag = pd.DataFrame(diag)
-diag.to_csv(OUTPUTS / "BFAS_item_diagnostics.csv", index=False)
 
 bad = diag[diag['Corrected item-total r'] < 0]
 weak = diag[(diag['Corrected item-total r'] >= 0) & (diag['Corrected item-total r'] < .15)]
@@ -247,10 +246,9 @@ if len(weak):
     print(f"\n{len(weak)} item(s) correlate below .15 with the rest of their aspect. "
           "Weak rather than mis-keyed, but worth a look:")
     print(weak.to_string(index=False))
-print("saved BFAS_item_diagnostics.csv")
 
 # ---------------------------------------------------------------------------
-# 4. What the completion rule costs, since the model scored BFAS without one.
+# 4. What the completion rule costs. The model scores BFAS without one.
 # ---------------------------------------------------------------------------
 other = {}
 for label, aspects in DOMAINS.items():
@@ -261,10 +259,10 @@ for label, aspects in DOMAINS.items():
     d = am.mean(axis=1)
     d[am.isna().any(axis=1)] = np.nan
     other[label] = int(d.notna().sum())
-used = "no completion rule, as the pipeline scores it" if not BFAS_COMPLETION_RULE \
+used = "no completion rule, as 01_clean_and_score.py scores it" if not BFAS_COMPLETION_RULE \
     else "the 80% rule used elsewhere in Table 3"
 alt = "the 80% rule used elsewhere in Table 3" if not BFAS_COMPLETION_RULE \
-    else "no completion rule, as the pipeline scores it"
+    else "no completion rule, as 01_clean_and_score.py scores it"
 print("\n--- Completion rule ---")
 print(f"Reported N uses {used}.")
 print(f"Beside it, N under {alt}:")
@@ -275,11 +273,10 @@ for r in rows[2:]:
     differs |= not same
     print(f"  {lab:28s} {r['N']:>4}   vs {other[lab]:>4}" + ("" if same else "   <-- differs"))
 print("The two agree, so the choice does not matter here." if not differs else
-      "They differ, so decide which N Table 3 should report and say so in its note.")
+      f"They differ; the reported N uses {used}.")
 
 print("\n--- Settings used ---")
 print(f"OCTCDQ metric: {'RAW 1-5, subscale range 10-50' if OCTCDQ_RAW else 'SHIFTED 0-4, subscale range 0-40'}"
-      f"  ({'matches' if OCTCDQ_RAW else 'does NOT match'} OCTCDQ_RECODE_TO_0_4 = False in the pipeline)")
+      f"  ({'matches' if OCTCDQ_RAW else 'does NOT match'} OCTCDQ_RECODE_TO_0_4 = False in 01_clean_and_score.py)")
 print("BFAS domains are means of two aspect means on the 1-5 item metric, so "
-      "their Mdn, IQR and Range are on a 1-5 scale while every other row in "
-      "Table 3 is a scale total. Table 3's note should say so.")
+      "their Mdn, IQR and Range are on a 1-5 scale; Table 3's note says so.")

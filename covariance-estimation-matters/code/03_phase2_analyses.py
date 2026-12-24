@@ -1,26 +1,41 @@
 # -*- coding: utf-8 -*-
-"""Study 2 analyses on the real sample.
+"""Study 2 analyses on the real sample ('phase2' in the file name).
 
-Estimates the reference covariance four ways, scores squared Mahalanobis
-deviation, and runs the hierarchical regression and everything reported around
-it: feature descriptives by group, MCD support composition, chi-square
-calibration of the control distances, construct-overlap diagnostics, the partial
-correlation with its interval and equivalence test, estimator sensitivity, and
-the directional profile of the top-deviation decile.
+Standardizes the eleven features on the healthy controls (HC) and fits four
+reference covariances to the HC data: the sample covariance, Ledoit-Wolf (LW)
+shrinkage, and the minimum covariance determinant (MCD) at its default support
+fraction and at support fraction 1.0. Scores each participant's squared
+Mahalanobis distance (D2). All distances use the HC mean as a common center, so
+estimators differ only in scatter. MCD's own-center distances are reported
+alongside. LW distances are the primary deviation score.
 
-All distances are computed about a common center, the healthy-control mean, so
-differences between estimators reflect scatter rather than location; MCD's
-own-center distances are kept alongside for the decomposition.
+Then runs the hierarchical regression in the OCD group, with the partial r, its
+interval and equivalence test (TOST), construct overlap and estimator
+sensitivity. Also summarizes the features by group, the HC feature
+correlations, the chi-square calibration of HC distances, the MCD support
+composition, and the directional profile of the top-deviation decile.
 
 Pin scikit-learn to 1.8.0. MinCovDet differs across releases: at a fixed seed
 version 1.4.2 returns a condition number of 155.71 and a reweighted support of
 40, against 172.23 and 38 under 1.8.0. Nothing outside MCD is affected.
 
-Reads   data/imputed_clinical_data.csv
-Writes  Table4a/4b (regression), Table5 (deviation profile), fifteen TableS_*
-        supplementary tables, figures, versions_phase2.json
+Paper items: Table 3 (% HC at minimum), Table 4, Figure S4, Tables S5 and S7,
+the observed column of Table S6, the input to Figure 2, and the Study 2 numbers
+in the text.
 
-Usage   python code/03_phase2_analyses.py [--base PATH]
+Reads   data/imputed_clinical_data.csv, or the file given by --data
+Writes  outputs/Table4b_step_statistics.csv (Table 4), Table4a_coefficients.csv
+        (Table S7), Table5_deviation_profile.csv (Table S5). These names follow
+        an earlier numbering.
+        outputs/TableS_*.csv summary tables (04 reads
+        TableS_feature_correlations_hc.csv, 05c reads
+        TableS_chi2_calibration.csv, 08 reads
+        TableS_mcd_support_composition.csv)
+        outputs/Fig_deviation_distributions.pdf/.png (Figure S4)
+        outputs/versions_phase2.json
+        outputs/final_analyzed_dataset.csv (one row per participant). Do not share.
+
+Usage   python code/03_phase2_analyses.py [--base PATH] [--data FILE]
 """
 
 import argparse
@@ -50,8 +65,8 @@ from matplotlib.ticker import FixedLocator, FuncFormatter
 # ------------------------------------------------------------------
 # Configuration
 # ------------------------------------------------------------------
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# Repository root (parents[1]) when run as a file. Falls back to the working
+# directory when pasted into an interactive session, where __file__ does not exist.
 DEFAULT_BASE = (Path(__file__).resolve().parents[1]
                 if "__file__" in globals() else Path.cwd())
 ap = argparse.ArgumentParser()
@@ -64,20 +79,24 @@ OUT.mkdir(parents=True, exist_ok=True)
 IN_PATH = args.data or Path(args.base) / "data" / "imputed_clinical_data.csv"
 
 EQUIV_BOUND = 0.10
-MCD_SEED = 42            # set to the seed used for the originally reported fit
+MCD_SEED = 42            # seed of the reported MCD fit
 TOP_Q = 0.90
-# 'modal'     -> missing sex assigned to the modal category (current manuscript)
-# 'own_level' -> missing sex entered as its own category
+# Missing sex: 'modal' assigns the most common category. 'own_level' keeps it as
+# a separate category. 01_clean_and_score.py already assigns the modal category.
+# On the standard pipeline the input therefore has no missing sex, this setting has
+# no effect, and the own-category sensitivity row is not produced.
 SEX_MISSING_POLICY = "modal"
 
 # Expected sex counts across the whole analysis file, after missing values are
-# resolved. Derived from Table 1: recorded Female 198, Male 94, Other 6, plus the
-# 27 unrecorded responses assigned to the modal category (Female). REDCap codes
-# sex 1 = Female, 2 = Male, 3 = Non-binary/Other, 4 = Prefer not to say.
+# resolved. Derived from Table 2 (Sample Statistics): recorded Female 198, Male
+# 94, Other 6, plus the 27 unrecorded responses assigned to the modal category
+# (Female). REDCap codes sex 1 = Female, 2 = Male, 3 = Non-binary/Other,
+# 4 = Prefer not to say.
 #
-# This guard exists because Table 1 and the analysis file are built by separate
-# scripts from separate codebooks, so a mapping error in either one is invisible
-# until the counts are compared. Set to None to skip the check.
+# This guard exists because Table 2 and the analysis file were built by separate
+# scripts from separate codebooks (the descriptives script for Table 2 is not
+# archived), so a mapping error in either one is invisible until the counts are
+# compared. Set to None to skip the check.
 EXPECTED_SEX = {'Female': 225, 'Male': 94, 'Other': 6}
 
 mcd_features = [
@@ -87,7 +106,7 @@ mcd_features = [
     'bfas_domain_conscientiousness', 'bfas_domain_agreeableness',
     'bfas_domain_openness_intellect'
 ]
-# Theoretical scale minima (check against scoring manual / manuscript ranges)
+# Lowest possible score on each scale. Used for the % HC at minimum column of Table 3.
 SCALE_MIN = {
     'gbdi_total_score': 0, 'shaps_total_score_snaith': 0, 'psc_total_score': 23,
     'docs_total': 0, 'octcdq_incompleteness_score': 10, 'octcdq_harm_score': 10,
@@ -121,7 +140,7 @@ versions = {
 print("Versions:", versions)
 
 # ------------------------------------------------------------------
-# 1. Load data; explicit sex handling
+# 1. Load data and resolve missing sex
 # ------------------------------------------------------------------
 df = pd.read_csv(IN_PATH)
 n_sex_missing = int(df['sex'].isna().sum())
@@ -135,8 +154,8 @@ if n_sex_missing:
         df['sex'] = df['sex'].fillna('Unrecorded')
         print(f"Sex missing for {n_sex_missing}; entered as 'Unrecorded'.")
 else:
-    print("Sex has no missing values in the input file. If modal assignment happened "
-          "upstream, the own-level sensitivity analysis cannot be run from this file.")
+    print("Sex has no missing values in the input (01_clean_and_score.py assigns the "
+          "modal category), so the own-category sensitivity analysis is skipped.")
 
 is_hc = df['group'].eq('HC').to_numpy()
 is_ocd = df['group'].eq('OCD').to_numpy()
@@ -144,12 +163,12 @@ assert df.loc[is_hc, mcd_features].notna().all().all(), "HC features contain mis
 
 
 def check_sex_coding(frame, expected):
-    """Compare the analysis file's sex distribution against Table 1.
+    """Compare the analysis file's sex distribution against Table 2.
 
     A mis-mapped sex variable changes no model fit, because relabelling two
-    levels of a factor leaves the design space untouched, so it never shows up
-    as an error. It shows up only as coefficients attached to the wrong group
-    and as demographics that contradict Table 1.
+    levels of a factor leaves the design space untouched. It never raises an
+    error. It shows up only as coefficients attached to the wrong group and as
+    demographics that contradict Table 2.
     """
     by_group = pd.crosstab(frame['sex'], frame['group'], margins=True, margins_name='Total')
     print("\nSex by group (analysis file):")
@@ -163,15 +182,15 @@ def check_sex_coding(frame, expected):
     want = {k: int(expected.get(k, 0)) for k in levels}
     if got != want:
         raise SystemExit(
-            "\nSex coding disagrees with Table 1.\n"
+            "\nSex coding disagrees with Table 2.\n"
             f"  expected {want}\n  found    {got}\n"
             "REDCap codes sex 1 = Female, 2 = Male, 3 = Non-binary/Other, "
             "4 = Prefer not to say.\n"
             "Fix the mapping in the script that writes imputed_clinical_data.csv, "
             "not here, then regenerate the file. Adjust EXPECTED_SEX only if "
-            "Table 1 itself has changed."
+            "Table 2 itself has changed."
         )
-    print(f"  Sex coding matches Table 1: {want}.")
+    print(f"  Sex coding matches Table 2: {want}.")
 
 
 check_sex_coding(df, EXPECTED_SEX)
@@ -204,7 +223,7 @@ hc_raw = df.loc[is_hc, mcd_features]
 scaler = StandardScaler().fit(hc_raw)
 Z_all = scaler.transform(df[mcd_features])
 Z_hc = Z_all[is_hc]
-hc_center = Z_hc.mean(axis=0)          # ~0 by construction; computed explicitly
+hc_center = Z_hc.mean(axis=0)          # ~0 by construction, computed explicitly
 
 
 def d2(Z, center, cov):
@@ -262,7 +281,6 @@ write_csv(est_tbl.round(4), "TableS_estimator_comparison_realdata.csv", index=Fa
 print(est_tbl.round(2).to_string(index=False))
 if len(mcd_warnings):
     print("MCD warnings (count):\n" + mcd_warnings.to_string())
-    write_csv(mcd_warnings.rename('count').to_frame(), "TableS_mcd_warnings.csv")
 
 # ------------------------------------------------------------------
 # 3a. Chi-square calibration of the reference distribution
@@ -272,12 +290,10 @@ if len(mcd_warnings):
 # would follow chi-square on `rank` degrees of freedom. The comparison is a
 # reference point, not a test: the covariance is estimated in the same sample
 # the distances are computed in, so even a well-behaved estimator sits slightly
-# below the reference. What the table shows is the size and direction of the
-# departure, which is what the Method promises and the Results have never
-# delivered.
+# below the reference. The table shows the size and direction of the departure.
 #
 # Degrees of freedom come from the numerical rank of the precision matrix, not
-# from the feature count, so a rank-deficient fit is compared against the right
+# the feature count, so a rank-deficient fit is compared against the right
 # reference rather than an optimistic one.
 # ------------------------------------------------------------------
 print("\n--- Chi-square calibration of healthy-control distances ---")
@@ -304,18 +320,14 @@ print("  ks_stat is descriptive; no p-value is reported, because the covariance 
 print("  estimated in the same sample and the null is therefore not exact.")
 
 # ------------------------------------------------------------------
-# 3b. Feature correlation matrix
+# 3b. Feature correlation matrix (controls)
 #
-# The conditioning argument rests on the condition number, which tells a reader
-# that the matrix is ill-conditioned but not why. The correlations show where it
-# comes from, and let a reader distinguish real redundancy between features from
-# unreliable measurement.
+# The condition number shows that the matrix is ill-conditioned but not why. The
+# correlations show where it comes from. 04_invert_r.py reads this matrix.
 # ------------------------------------------------------------------
 print("\n--- Feature correlations ---")
 corr_hc = pd.DataFrame(Z_hc, columns=mcd_features).corr()
-corr_all = df.loc[:, mcd_features].corr()
 write_csv(corr_hc.round(3), "TableS_feature_correlations_hc.csv")
-write_csv(corr_all.round(3), "TableS_feature_correlations_full.csv")
 
 pairs = pd.DataFrame([dict(feature_a=a, feature_b=b, r=corr_hc.loc[a, b])
                       for i, a in enumerate(mcd_features)
@@ -325,7 +337,6 @@ pairs = (pairs.dropna()
          .sort_values('r', key=lambda s: s.abs(), ascending=False)
          .reset_index(drop=True))
 assert len(pairs) + n_undefined == len(mcd_features) * (len(mcd_features) - 1) // 2
-write_csv(pairs.round(3), "TableS_feature_correlation_pairs_hc.csv", index=False)
 if n_undefined:
     print(f"  {n_undefined} pair(s) undefined and dropped: a feature has zero variance "
           "in the healthy-control group, which also makes the reference covariance "
@@ -336,20 +347,12 @@ print(f"healthy controls, n = {int(is_hc.sum())}: "
 print("Five largest by magnitude:")
 print(pairs.head(5).to_string(index=False))
 
-# MCD location shift (scaled units; negative on symptom features = center pulled to floor)
-loc_shift = pd.DataFrame({'feature': mcd_features,
-                          'mcd_default_minus_hc_mean': mcd.location_ - hc_center,
-                          'mcd_sf1_minus_hc_mean': mcd1.location_ - hc_center})
-write_csv(loc_shift.round(4), "TableS_mcd_location_shift.csv", index=False)
-
 # MCD support composition
 #
-# Reports BOTH the mean and the percentage at the scale minimum for every
-# feature. The percentages show how much of each set sits on a floor; the means
-# put the retained and excluded sets on the measures' own scales, which is what
-# the restriction-of-range claim in the Results needs. Before v4.3 only the
-# percentages were written, so the excluded-versus-retained subscale means
-# quoted in the draft could not be reproduced from any current script.
+# Mean and % at the scale minimum of every feature, for the retained, excluded
+# and all-control sets (Figure 2 and the excluded-vs-retained means in the text).
+# The percentages show how much of each set sits on a floor. The means put the
+# sets on the measures' own scales, for the restriction-of-range claim.
 hc_df = df.loc[is_hc].reset_index(drop=True)
 sets = {'raw_support': mcd.raw_support_, 'reweighted_support': mcd.support_,
         'excluded': ~mcd.support_, 'all_hc': np.ones(len(hc_df), bool)}
@@ -359,9 +362,9 @@ for label, mask in sets.items():
     r = dict(set=label, n=int(mask.sum()), mean_docs=sub['docs_total'].mean())
     for f in mcd_features:
         r[f'mean_{f}'] = sub[f].mean() if len(sub) else np.nan
-        # Each set's mean in units of the FULL control sample's SD, the same
-        # metric the directional profiling uses, so eleven measures on eight
-        # different scales can be compared with each other.
+        # Each set's mean in units of the FULL control sample's SD, the metric
+        # the directional profiling uses. This makes eleven measures on eight
+        # different scales comparable.
         r[f'z_{f}'] = ((sub[f].mean() - hc_df[f].mean()) / hc_df[f].std(ddof=1)
                        if len(sub) else np.nan)
     for f in mcd_features:
@@ -377,7 +380,7 @@ print(comp[['set', 'n'] + [f'mean_{f}' for f in mcd_features]]
               .replace('_total_score', '').replace('_snaith', '').replace('octcdq_', 'oct_'))
       .round(2).to_string(index=False))
 
-# Primary deviation score: Ledoit-Wolf, HC-mean center (unchanged from v3)
+# Primary deviation score: Ledoit-Wolf distances about the HC mean
 df[DEV_COL] = dists['ledoit_wolf']
 write_csv(df, "final_analyzed_dataset.csv", index=False)
 
@@ -501,53 +504,6 @@ write_csv(sens.round(4), "TableS_estimator_sensitivity.csv", index=False)
 print(sens.round(3).to_string(index=False))
 
 # ------------------------------------------------------------------
-# 6b. Step-3 residual, influence, and robustness diagnostics
-# ------------------------------------------------------------------
-print("\n--- Step-3 diagnostics and robustness ---")
-infl = m3.get_influence()
-cooks = infl.cooks_distance[0]
-lev = infl.hat_matrix_diag
-cook_cut = 4 / len(ocd_reg)
-
-# HC3 standard errors for the same model
-m3_hc3 = smf.ols(f'qles_total_score ~ {COVS} + {DEV_COL}', data=ocd_reg).fit(cov_type='HC3')
-
-# Incremental test refitted without the cases Cook's D flags
-keep = ocd_reg.loc[cooks <= cook_cut]
-k2 = smf.ols(f'qles_total_score ~ {COVS}', data=keep).fit()
-k3 = smf.ols(f'qles_total_score ~ {COVS} + {DEV_COL}', data=keep).fit()
-a_keep = sm.stats.anova_lm(k2, k3)
-
-diag = pd.DataFrame({
-    'max_cooks_d': [cooks.max()],
-    'cooks_cutoff_4_over_n': [cook_cut],
-    'n_cooks_gt_cutoff': [int((cooks > cook_cut).sum())],
-    'max_leverage': [lev.max()],
-    'mean_leverage': [lev.mean()],
-    'shapiro_resid_p': [stats.shapiro(m3.resid).pvalue],
-    'hc3_dev_coef': [m3_hc3.params[DEV_COL]],
-    'hc3_dev_se': [m3_hc3.bse[DEV_COL]],
-    'hc3_dev_t': [m3_hc3.tvalues[DEV_COL]],
-    'hc3_dev_p': [m3_hc3.pvalues[DEV_COL]],
-    'trimmed_n': [len(keep)],
-    'trimmed_dR2': [k3.rsquared - k2.rsquared],
-    'trimmed_F': [a_keep['F'].iloc[1]],
-    'trimmed_p': [a_keep['Pr(>F)'].iloc[1]],
-})
-write_csv(diag.round(4), "TableS_step3_influence.csv", index=False)
-print(diag.round(4).T.rename(columns={0: 'value'}).to_string())
-
-# Highest-leverage cases. Small sex categories carry high leverage on their own,
-# so the sex column is shown alongside the deviation score.
-lev_tbl = (ocd_reg.assign(leverage=lev, cooks_d=cooks)
-           .nlargest(5, 'leverage')[['sex', DEV_COL, 'qles_total_score', 'leverage', 'cooks_d']])
-write_csv(lev_tbl.round(4), "TableS_step3_top_leverage.csv")
-print("\nHighest-leverage cases:")
-print(lev_tbl.round(3).to_string())
-print(f"\nSex category sizes in the regression cohort:\n"
-      f"{ocd_reg['sex'].value_counts().to_string()}")
-
-# ------------------------------------------------------------------
 # 7. Directional profiling (all OCD)
 # ------------------------------------------------------------------
 print("\n--- Directional profiling ---")
@@ -555,7 +511,7 @@ ocd_all = df.loc[is_ocd].copy()
 Z_ocd = Z_all[is_ocd]
 hc_sd = Z_hc.std(axis=0, ddof=0)        # = 1 in scaled units (StandardScaler, ddof=0)
 Zp = (Z_ocd - hc_center) / hc_sd
-# Previous version divided by sqrt(diag(LW covariance)); identical here.
+# Dividing by sqrt(diag(LW covariance)) gives the same result. The assert checks it.
 lw_diag = np.sqrt(np.diag(fits['ledoit_wolf'].covariance_))
 assert np.allclose(Zp, (Z_ocd - fits['ledoit_wolf'].location_) / lw_diag)
 for i, col in enumerate(mcd_features):
@@ -574,7 +530,7 @@ print(f"90th-percentile cutoff D^2 = {cutoff:.2f}; top-decile n = {len(severe)}"
 print(prof.round(2).to_string())
 
 # ==================================================================
-# FIGURES (unchanged design; profile figure now shows SD bars)
+# FIGURE S4: deviation score distributions
 # ==================================================================
 C_HC, C_OCD = "#0072B2", "#D55E00"
 plt.rcParams.update({"font.size": 9, "axes.titlesize": 10, "axes.labelsize": 9,
@@ -623,28 +579,4 @@ ax.set_ylabel('Multidimensional deviation\n(squared Mahalanobis distance, log sc
 ax.legend(handles=[Line2D([0], [0], color='black', lw=1.6, label='group median')],
           fontsize=7.5, loc='upper left')
 save(fig, "Fig_deviation_distributions")
-
-DISPLAY = {
-    'docs_total': 'OC symptom severity (DOCS)', 'gbdi': 'Depression, general factor (gBDI)',
-    'shaps_snaith': 'Anhedonia (SHAPS)', 'psc': 'Somatic symptom burden (RSCL)',
-    'octcdq_harm_score': 'Harm avoidance (OCTCDQ)',
-    'octcdq_incompleteness_score': 'Incompleteness (OCTCDQ)',
-    'bfas_neuroticism': 'Neuroticism', 'bfas_extraversion': 'Extraversion',
-    'bfas_conscientiousness': 'Conscientiousness', 'bfas_agreeableness': 'Agreeableness',
-    'bfas_openness_intellect': 'Openness/Intellect',
-}
-p_ = prof.iloc[::-1]
-fig, ax = plt.subplots(figsize=(7.4, 4.8))
-vals = p_['mean_z_top_decile'].values
-ax.barh([DISPLAY.get(c, c) for c in p_.index], vals, xerr=p_['sd_z_top_decile'].values,
-        color=[C_OCD if v >= 0 else C_HC for v in vals], alpha=0.9,
-        error_kw=dict(lw=0.8, capsize=2, ecolor='0.3'))
-ax.scatter(p_['mean_z_all_ocd'].values, range(len(p_)), marker='D', s=14, color='k',
-           zorder=4, label='all OCD (mean)')
-ax.axvline(0, color='k', lw=0.8)
-ax.set_xlabel('Mean z score relative to the HC mean and SD (bars: top decile, whiskers: ±1 SD)')
-ax.set_title(f"Directional profile of the top-decile OCD subgroup (n = {len(severe)})", loc='left')
-ax.legend(fontsize=7.5, loc='lower right')
-ax.xaxis.grid(True, lw=0.4, alpha=0.4); ax.set_axisbelow(True)
-save(fig, "FigS_zscore_profile")
 print("\nDone.")

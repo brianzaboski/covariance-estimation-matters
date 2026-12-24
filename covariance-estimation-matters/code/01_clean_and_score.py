@@ -2,15 +2,18 @@
 """Score the questionnaires and build the analytic file.
 
 Scores the eleven model features and the Q-LES-Q-SF outcome from the item-level
-export, imputes missing feature values with group-aware chained equations, and
-writes one row per participant.
+registry export, imputes missing feature values with group-aware chained
+equations, and writes one row per participant.
 
-Two scoring choices are configurable below, the OCTCDQ metric and whether to
-impute the outcome. Neither changes a standardized result. Other decisions that
-are not self-evident are explained where they are made.
+Two settings can be changed below: the OCTCDQ metric (no standardized result
+changes) and whether to impute the outcome (off in the paper, which uses complete
+cases, n = 256). Other decisions are explained where they are made.
 
-Reads   data/final_df.csv
-Writes  data/imputed_clinical_data.csv
+Supports the Method's Measures section and the Missing Data paragraph of its
+Analytic Plan. Scripts 03, 06, 07 and 09 start from the file it writes.
+
+Reads   data/final_df.csv (item-level registry export, not released)
+Writes  data/imputed_clinical_data.csv (one row per participant, not released)
 
 Usage   python code/01_clean_and_score.py
 """
@@ -28,8 +31,8 @@ from sklearn.linear_model import BayesianRidge
 # CONFIG
 # --------------------------------------------------------------------------
 # Paths are relative to the repository root, so the scripts run from anywhere.
-# parents[1] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# The root is parents[1] when run as a file. In an interactive session, where
+# __file__ does not exist, it is the working directory.
 ROOT = (Path(__file__).resolve().parents[1]
         if "__file__" in globals() else Path.cwd())
 DATA = ROOT / "data"
@@ -38,19 +41,18 @@ IN_PATH  = DATA / "final_df.csv"
 OUT_PATH = DATA / "imputed_clinical_data.csv"
 
 COMPLETION_THRESHOLD = 0.80   # min fraction of items answered for a valid total
-OCTCDQ_RECODE_TO_0_4 = False  # False: keep as administered (1-5 -> 10-50), fix report.
-                              # True:  subtract 1 per item -> 0-40 for norm-comparability.
-                              # Does NOT affect any standardized result either way.
-IMPUTE_OUTCOME       = False  # False: leave Q-LES-Q-SF missing where absent; the
-                              #   regression handles it by listwise deletion (cleaner:
-                              #   the DV is not imputed). Report the actual regression n.
-                              # True:  impute Q-LES-Q-SF alongside the features to
-                              #   preserve n exactly (imputes the outcome under single
-                              #   imputation - a minor blemish).
+OCTCDQ_RECODE_TO_0_4 = False  # False: items stay on their 1-5 scale (subscales
+                              #   10-50, as in Table 3).
+                              # True: shift to 0-4 (subscales 0-40).
+                              #   Standardized results are identical.
+IMPUTE_OUTCOME       = False  # False: missing Q-LES-Q-SF stays missing. The regression
+                              #   uses complete cases (n = 256).
+                              # True: impute the outcome with the features
+                              #   (not used in the paper).
 RANDOM_STATE = 42
 MAX_ITER = 10
 
-print("--- Starting Data Scoring and Imputation Pipeline (revised) ---")
+print("--- Scoring and imputation ---")
 
 # --------------------------------------------------------------------------
 # 1. Load
@@ -61,9 +63,10 @@ df = pd.read_csv(IN_PATH)
 # Helper: prorated scale scoring
 # --------------------------------------------------------------------------
 def score_scale(frame, items, new_col, threshold=COMPLETION_THRESHOLD):
-    """Prorated total: the mean of answered items times the item count, or NaN if
-    fewer than `threshold` of items were answered. Equals a plain sum when the
-    scale is complete."""
+    """Prorated total: the mean of answered items times the item count.
+
+    NaN if fewer than `threshold` of items were answered. Equals the sum when
+    the scale is complete."""
     cols = [c for c in items if c in frame.columns]
     if not cols:
         frame[new_col] = np.nan
@@ -103,7 +106,7 @@ shaps_cols = [f"shaps{i}" for i in range(1, 15)]
 present = [c for c in shaps_cols if c in df.columns]
 raw = df[present].apply(pd.to_numeric, errors="coerce")
 # Snaith scoring: disagree or strongly disagree (1 or 2 in REDCap) indicates
-# anhedonia and scores 1; agree or strongly agree (3 or 4) scores 0. Check the
+# anhedonia and scores 1. Agree or strongly agree (3 or 4) scores 0. Check the
 # anchor direction against the codebook if the export format changes.
 dich = (raw <= 2).astype(float)
 dich[raw.isna()] = np.nan
@@ -170,7 +173,7 @@ df["bfas_domain_conscientiousness"]  = df[["bfas_industriousness", "bfas_orderli
 df["bfas_domain_extraversion"]       = df[["bfas_enthusiasm", "bfas_assertiveness"]].mean(axis=1)
 df["bfas_domain_openness_intellect"] = df[["bfas_intellect", "bfas_openness"]].mean(axis=1)
 
-# DOCS total comes prescored from REDCap
+# The DOCS total comes prescored from REDCap.
 df["docs_total"] = pd.to_numeric(df["docs_total"], errors="coerce")
 
 # --------------------------------------------------------------------------
@@ -190,13 +193,12 @@ da = df[keep].copy()
 # 7. Demographics: sex categorical (mode), age continuous (median)
 # --------------------------------------------------------------------------
 print("Handling demographics (sex -> 3 categories, age continuous)...")
-# REDCap codebook: 1=Female, 2=Male, 3=non-binary, 4=prefer-not-to-say,
-# collapsed to Female, Male, Other. An earlier version had 1 and 2 the wrong way
-# round, which inverted the sex counts and swapped the labels on the regression's
-# sex coefficients. 03_phase2_analyses.py checks this against Table 1 and stops.
+# REDCap codes 1 = Female, 2 = Male, 3 = non-binary, 4 = prefer not to say.
+# Codes 3 and 4 become Other. 03_phase2_analyses.py stops if the counts disagree
+# with Table 2.
 sex_num = pd.to_numeric(da["sex"], errors="coerce")
 da["sex"] = sex_num.map({1: "Female", 2: "Male", 3: "Other", 4: "Other"})
-# Missing sex takes the mode; dummy-coded downstream.
+# Missing sex takes the mode. Sex is dummy-coded downstream.
 da["sex"] = da["sex"].fillna(da["sex"].mode(dropna=True).iloc[0])
 da["age"] = pd.to_numeric(da["age"], errors="coerce")
 da["age"] = SimpleImputer(strategy="median").fit_transform(da[["age"]]).ravel()

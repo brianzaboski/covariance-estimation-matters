@@ -1,0 +1,24 @@
+{
+  "python": "3.11.8",
+  "numpy": "1.26.4",
+  "scipy": "1.13.1",
+  "scikit-learn": "1.8.0",
+  "pandas": "3.0.6",
+  "data_file": "imputed_clinical_data.csv",
+  "mcd_seed": 42,
+  "seeds": [
+    0,
+    499
+  ],
+  "top_q": 0.9,
+  "cutoffs": [
+    0.95,
+    0.9,
+    0.8
+  ],
+  "lw_cutoff_d2": 185.6513,
+  "lw_n_top": 27,
+  "seed42_n_top": 27,
+  "seed42_shared_with_lw": 17,
+  "seed42_matches_reported": true
+}

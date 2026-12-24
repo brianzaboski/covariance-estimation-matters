@@ -1,9 +1,13 @@
-> **Note added 2026-10-14 (archive v1.1.0).** This entry was written for an internal
-> design log, `study1_design_and_predictions.md`, that was not time-stamped or
-> publicly registered and is not part of this archive. The study is therefore not
-> described as preregistered. The entry is kept below, unchanged, as the record of a
-> post hoc addition. The other post hoc additions to Study 1 are listed in
-> `CHANGELOG.md` (`05_study1_simulation.py`, v1.3 and v1.4).
+> **About this file.** This is an entry, dated 17 September 2026, from our internal Study 1 design log.
+> That log was not time-stamped or publicly registered and is not in this archive, so Study 1
+> is not described as preregistered. The entry is reproduced unchanged. Its heading
+> and "Amendment 2" refer to that log. It records one post hoc addition, the
+> calibration of the reference group's own distances, and the prediction made
+> before the full run. Its values come from a 3-seed pilot. The 30-seed values the
+> paper uses are in `outputs/Study1_summary.csv` (Table S6 at n = 62). The "Study 2
+> chi-square table" it mentions is now Table S6. Earlier results reproduce exactly
+> except for rank-deficient MCD fits (see README.md). The other post hoc additions
+> are listed in MANIFEST.md (Post hoc analyses).
 
 # Amendment log entry — paste into `study1_design_and_predictions.md`
 

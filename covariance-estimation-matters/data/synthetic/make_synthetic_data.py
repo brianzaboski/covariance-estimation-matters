@@ -1,45 +1,53 @@
 # -*- coding: utf-8 -*-
 """Generate a synthetic dataset with the structure of the analytic file.
 
-The registry data cannot be released. This builds a stand-in from published
-aggregates only: per-group means, standard deviations and floor prevalences from
-TableS_feature_descriptives_by_group, and the latent correlation matrix derived
-in 04_invert_r.py. No real record is resampled, copied or perturbed, so nothing
-here carries participant information beyond the summaries already in the paper.
+The registry data cannot be released. This builds a stand-in from group-level
+summaries. No real record is resampled, copied or perturbed.
 
-Each feature is drawn as a correlated normal, censored at the normal quantile of
-its group's observed floor prevalence, then mapped onto the scale so that the
-censored point lands exactly on the scale minimum and the spread matches the
-observed standard deviation. The mean is whatever that mapping implies, and the
-verification step below reports how close it lands.
+Inputs, all hard-coded below:
+  - From the released outputs: per-group feature means, SDs and floor
+    percentages (outputs/TableS_feature_descriptives_by_group.csv, with the
+    control floor percentages also in Table 3), the latent correlation matrix for
+    the healthy controls (HC) from 04_invert_r.py (outputs/latent_R.csv), the
+    Step 3 regression coefficients (Table S7) and the Step 2 R-squared (Table 4).
+  - From the analytic file, not published: group-specific age mean, SD and
+    count at the imputed median, and group-specific sex proportions.
+
+Each feature is drawn as a correlated normal. For a feature with a floor, the
+lowest k draws are set to the scale minimum, where k is the group's floor
+percentage times n, rounded. The remaining values are standardized, then given
+the location and scale that make the group mean and SD (floored values
+included) equal their targets. This step is skipped if two or fewer values
+remain or no positive scale solves it. Values are clipped to the scale bounds and
+rounded to the scale's grain. Any unfloored value that rounding puts on the
+minimum is moved up one grain. Features without a floor are clipped one grain
+above the minimum and rounded. The printout compares each mean, SD and floor
+percentage with its target.
 
 What this reproduces: the floor geometry, the correlation structure, the group
-separation, and the column contract the analysis scripts expect. Scripts 03, 06
-and 07 run against it end to end.
+separation, and the columns the analysis scripts expect. Scripts 03, 06, 07 and
+09 run against it end to end. Scripts 01, 02 and 02b need the item-level
+registry export and cannot run against this file.
 
-What it does not reproduce: any reported estimate. MCD will collapse onto a
-floored subset and Ledoit-Wolf will not, because that follows from the geometry,
-but the particular split, the singular-fit counts and every coefficient will
-differ from the paper.
+What it does not reproduce: any reported estimate. The minimum covariance
+determinant (MCD) will collapse onto a floored subset and Ledoit-Wolf will
+not, because that follows from the geometry, but the particular split, the
+singular-fit counts and every coefficient will differ from the paper.
 
-Scripts 01 and 02 need the item-level export and cannot run against this file.
+Writes  data/synthetic/synthetic_clinical_data.csv (into DIR with --out)
 
-Writes  data/synthetic/synthetic_clinical_data.csv
-        data/synthetic/synthetic_data_constants.json
-
-Usage   python data/synthetic/make_synthetic_data.py [--seed 20260920]
+Usage   python data/synthetic/make_synthetic_data.py [--seed 20260920] [--out DIR]
 """
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy import stats
 
-# parents[2] when run as a file; the working directory when pasted into an
-# interactive session, where __file__ does not exist
+# parents[2] when run as a file, or the working directory in an interactive
+# session, where __file__ does not exist.
 ROOT = (Path(__file__).resolve().parents[2]
         if "__file__" in globals() else Path.cwd())
 OUT_DIR = ROOT / "data" / "synthetic"
@@ -52,7 +60,7 @@ FEATURES = [
     "bfas_domain_openness_intellect",
 ]
 
-# Per-group targets, from TableS_feature_descriptives_by_group.csv.
+# Per-group targets from TableS_feature_descriptives_by_group.csv:
 # mean, sd, percentage at the scale minimum.
 TARGETS = {
     "HC": {
@@ -104,7 +112,7 @@ SCALE = {
 # the latent structure, not the observed one: observed correlations are computed
 # on data that already carry the floors, so censoring them again would attenuate
 # everything twice. Applied to both groups, since only the control matrix is
-# published; the synthetic clinical group therefore has control-like structure.
+# released. The synthetic clinical group therefore has control-like structure.
 LATENT_R = np.array([
     [ 1.0000,  0.3316,  0.6067,  0.5087,  0.3841,  0.4406,  0.4919, -0.2409, -0.2715, -0.2283, -0.1529],
     [ 0.3316,  1.0000,  0.2667, -0.0470, -0.2068,  0.0225,  0.2951, -0.7049, -0.3570, -0.7330, -0.3843],
@@ -119,11 +127,11 @@ LATENT_R = np.array([
     [-0.1529, -0.3843, -0.1905, -0.0489, -0.2577, -0.2072, -0.4641,  0.5136,  0.2631,  0.5257,  1.0000],
 ])
 
-# Outcome. The fitted Step 3 equation from Table4a_coefficients.csv, applied on
-# the natural scale, with residual noise scaled to the reported Step 2 R-squared.
-# Nothing here is assumed: the coefficients come from the regression, the
-# R-squared from Table 5b. The deviation term is omitted because its coefficient
-# is 0.0092 and the score does not exist until the analysis runs.
+# Outcome. The fitted Step 3 equation (Table S7, outputs/Table4a_coefficients.csv),
+# applied on the natural scale, with residual noise sized to the Step 2 R-squared
+# (Table 4, outputs/Table4b_step_statistics.csv). The deviation term is omitted
+# because its coefficient is 0.0092 and the score does not exist until the
+# analysis runs.
 QLES = dict(
     intercept=59.7596,
     b_age=-0.0194,
@@ -148,7 +156,6 @@ SEX_P = {
     "HC":  {"Female": 0.581, "Male": 0.419, "Other": 0.000},
     "OCD": {"Female": 0.719, "Male": 0.259, "Other": 0.023},
 }
-N_SEX_MISSING = 27              # sex recorded for 298 of 325, before mode-fill
 
 
 def draw_group(group, rng):
@@ -188,13 +195,13 @@ def draw_group(group, rng):
                     x[~floored] = c + np.sqrt(d2) * u
             x = np.clip(x, lo, hi)
             x = np.round(x / grain) * grain
-            # rounding can drop an unfloored value onto the minimum, which would
-            # inflate the floor proportion past its target
+            # Rounding can drop an unfloored value onto the minimum, which would
+            # inflate the floor proportion past its target.
             strays = (~floored) & (x <= lo)
             x[strays] = lo + grain
         else:
-            # never let a clipped value sit exactly on the minimum: these
-            # features have no floor and the analysis depends on that
+            # Keep clipped values off the minimum. These features have no floor,
+            # and the analysis depends on that.
             x = np.clip(x, lo + grain, hi)
             x = np.round(x / grain) * grain
         out[f] = np.round(x, 2)   # keep the grain clean of float dust
@@ -270,13 +277,6 @@ def main():
 
     path = args.out / "synthetic_clinical_data.csv"
     df.to_csv(path, index=False)
-
-    consts = dict(seed=args.seed, n=N, targets=TARGETS, scale=SCALE, qles=QLES,
-                  age=AGE, age_median=AGE_MEDIAN, sex_p=SEX_P,
-                  n_missing_outcome=N_MISSING_OUTCOME,
-                  n_sex_missing_in_real_data=N_SEX_MISSING,
-                  latent_R=LATENT_R.tolist(), features=FEATURES)
-    (args.out / "synthetic_data_constants.json").write_text(json.dumps(consts, indent=2))
 
     # ---- verification ----------------------------------------------------
     print(f"wrote {path}  ({len(df)} rows, {df.shape[1]} columns)\n")
