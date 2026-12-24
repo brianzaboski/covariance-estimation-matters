@@ -1,12 +1,9 @@
-# Registry data never enters version control. The synthetic file is the one
-# exception, and it is generated from published aggregates.
+# Registry data never enter version control. (data/synthetic/ is not matched.)
 data/*.csv
-!data/synthetic/*.csv
 
-# Outputs that identify participants or that a later run superseded
-outputs/final_analyzed_dataset.csv
-outputs/TableS_step3_top_leverage.csv
-outputs/Study1_summary_v14.csv
+# Participant-level output written by 03, including the timestamped copy it
+# writes when the original file is locked
+outputs/final_analyzed_dataset*.csv
 
 __pycache__/
 *.pyc
